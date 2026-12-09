@@ -1,6 +1,6 @@
 <?php
 /**
- * XAMPP Apache + MySQL Dashboard for WIKA 5-Class ML Inspection System (v5)
+ * XAMPP Apache + MySQL Dashboard for WIKA 6-Class ML Inspection System (v6)
  * Access via: http://localhost:8080/xampp_wika_detector/
  */
 ?>
@@ -9,39 +9,39 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WIKA 5-Class ML Inspection Portal — XAMPP Apache + MySQL</title>
+<title>WIKA 6-Class ML &amp; Front-Plate Portal — XAMPP Apache + MySQL</title>
 <style>
   :root {
     --bg: #0f172a; --card: #1e293b; --border: #334155;
     --text: #f8fafc; --muted: #94a3b8;
-    --green: #22c55e; --amber: #f59e0b; --rose: #f43f5e; --purple: #a855f7; --cyan: #38bdf8;
+    --green: #22c55e; --teal: #14b8a6; --amber: #f59e0b; --rose: #f43f5e; --purple: #a855f7; --cyan: #38bdf8;
     --blue: #3b82f6; --red: #ef4444;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
   .topbar { max-width: 1360px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-  h1 { margin: 0; font-size: 1.36rem; }
+  h1 { margin: 0; font-size: 1.35rem; }
   .pills { display: flex; gap: 10px; flex-wrap: wrap; }
   .pill { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: #334155; }
   .pill.ok { background: #15803d; }
   .pill.err { background: #b91c1c; }
-  .layout { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 360px 1fr; gap: 18px; }
+  .layout { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 365px 1fr; gap: 18px; }
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
   h2 { margin-top: 0; font-size: 1.04rem; }
   button { background: var(--blue); color: white; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; width: 100%; margin-bottom: 8px; }
   button.cam-active { background: var(--red); }
-  button.secondary { background: #334155; }
   .dropzone { border: 2px dashed #475569; border-radius: 10px; padding: 18px 12px; text-align: center; cursor: pointer; margin-bottom: 12px; }
   label { display: block; font-size: 0.82rem; color: var(--muted); margin: 9px 0 3px; }
   input[type=range] { width: 100%; }
   .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 14px; }
   .kpi { background: #0f172a; border-radius: 10px; padding: 9px 6px; text-align: center; border-bottom: 3px solid var(--green); }
+  .kpi.pl  { border-bottom-color: var(--teal); }
   .kpi.akc { border-bottom-color: var(--amber); }
   .kpi.akb { border-bottom-color: var(--rose); }
   .kpi.oc  { border-bottom-color: var(--purple); }
-  .kpi.mn  { border-bottom-color: var(--cyan); grid-column: span 2; }
-  .kpi .num { font-size: 1.45rem; font-weight: 700; }
+  .kpi.mn  { border-bottom-color: var(--cyan); }
+  .kpi .num { font-size: 1.4rem; font-weight: 700; }
   .viewer { background: #090d16; border-radius: 10px; min-height: 430px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .stage { position: relative; display: inline-block; max-width: 100%; }
   #webcamVideo, #resultImg { max-width: 100%; max-height: 540px; display: none; border-radius: 8px; }
@@ -55,9 +55,10 @@
 <body>
 <div class="topbar">
   <div>
-    <h1>WIKA 5-Class ML Inspection Portal (v5) — XAMPP Apache + MySQL</h1>
-    <div style="font-size:0.83rem;color:#94a3b8">
-      Detects: <b style="color:#4ade80">Flow Detector</b> &bull;
+    <h1>WIKA 6-Class Packed Kit &amp; Front-Plate Portal (v6) — XAMPP</h1>
+    <div style="font-size:0.82rem;color:#94a3b8">
+      Detects: <b style="color:#4ade80">Flow Detector (With/No Plate)</b> &bull;
+      <b style="color:#2dd4bf">Front Plate</b> &bull;
       <b style="color:#fbbf24">Allen Key (With Cover)</b> &bull;
       <b style="color:#fb7185">Allen Key (Without Cover)</b> &bull;
       <b style="color:#c084fc">Only Cover</b> &bull;
@@ -65,7 +66,7 @@
     </div>
   </div>
   <div class="pills">
-    <span id="mlPill" class="pill" style="cursor:pointer" onclick="autoStartML()" title="Click to auto-start Python ML service">Python ML (:8098): Checking...</span>
+    <span id="mlPill" class="pill" style="cursor:pointer" onclick="autoStartML()">Python ML (:8098): Checking...</span>
     <span id="dbPill" class="pill">XAMPP MySQL (:3306): Checking...</span>
     <a href="/wika-flowswitch-dashboard/" target="_blank" class="pill" style="color:white;background:#2563eb">Flowswitch Dashboard &rarr;</a>
     <a href="/phpmyadmin/index.php?route=/sql&db=wika_ml_db&table=detection_logs" target="_blank" class="pill" style="color:white">phpMyAdmin &rarr;</a>
@@ -77,20 +78,21 @@
     <h2>Inspection Controls</h2>
     <button id="camBtn" onclick="toggleWebcam()">Start 60 FPS Live Webcam</button>
     <div class="dropzone" onclick="document.getElementById('fileInput').click()">
-      <strong>Upload / Drop Photo</strong><br>
-      <span style="font-size:0.78rem;color:#94a3b8">Auto-logs all 5 classes to XAMPP MySQL</span>
+      <strong>Upload / Drop Packed or Kit Photo</strong><br>
+      <span style="font-size:0.78rem;color:#94a3b8">Checks Front Plate, Cover State, Allen Key &amp; Manual</span>
       <input type="file" id="fileInput" accept="image/*" style="display:none">
     </div>
 
-    <label>Flow Detector Threshold: <span id="fdVal">78%</span></label>
-    <input type="range" id="fdConf" min="40" max="98" value="78" oninput="document.getElementById('fdVal').innerText=this.value+'%'">
-    <label>Allen Key &amp; Cover Threshold: <span id="akVal">70%</span></label>
-    <input type="range" id="akConf" min="40" max="98" value="70" oninput="document.getElementById('akVal').innerText=this.value+'%'">
-    <label>WIKA Manual Threshold: <span id="mnVal">75%</span></label>
-    <input type="range" id="mnConf" min="40" max="98" value="75" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
+    <label>Flow Detector &amp; Front Plate Threshold: <span id="fdVal">76%</span></label>
+    <input type="range" id="fdConf" min="40" max="98" value="76" oninput="document.getElementById('fdVal').innerText=this.value+'%'">
+    <label>Allen Key &amp; Cover Threshold: <span id="akVal">68%</span></label>
+    <input type="range" id="akConf" min="40" max="98" value="68" oninput="document.getElementById('akVal').innerText=this.value+'%'">
+    <label>WIKA Manual Threshold: <span id="mnVal">74%</span></label>
+    <input type="range" id="mnConf" min="40" max="98" value="74" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
 
     <div class="kpis">
       <div class="kpi"><div class="num" id="fdCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Flow Detector</div></div>
+      <div class="kpi pl"><div class="num" id="plateCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Front Plate Verified</div></div>
       <div class="kpi akc"><div class="num" id="akCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (With Cover)</div></div>
       <div class="kpi akb"><div class="num" id="akBareCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (Without Cover)</div></div>
       <div class="kpi oc"><div class="num" id="onlyCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Only Cover (Empty)</div></div>
@@ -127,9 +129,9 @@ const ML_API = 'http://127.0.0.1:8098';
 let camStream = null, camActive = false, lastSqlLogTs = 0;
 const sendCanvas = document.createElement('canvas');
 
-const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: '#38bdf8'};
-const BG_COLS     = {0: '#15803d', 1: '#b45309', 2: '#be123c', 3: '#7e22ce', 4: '#0369a1'};
-const TEXT_COLS   = {0: '#4ade80', 1: '#fbbf24', 2: '#fb7185', 3: '#c084fc', 4: '#38bdf8'};
+const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: '#38bdf8', 5: '#14b8a6'};
+const BG_COLS     = {0: '#15803d', 1: '#b45309', 2: '#be123c', 3: '#7e22ce', 4: '#0369a1', 5: '#0f766e'};
+const TEXT_COLS   = {0: '#4ade80', 1: '#fbbf24', 2: '#fb7185', 3: '#c084fc', 4: '#38bdf8', 5: '#2dd4bf'};
 
 let autoStartAttempted = false;
 async function autoStartML() {
@@ -166,6 +168,7 @@ async function checkStatusAndLoadLogs() {
       p.textContent = 'XAMPP MySQL (:3306): Connected';
       p.className = 'pill ok';
       document.getElementById('fdCount').textContent = d.counts.fd || 0;
+      document.getElementById('plateCount').textContent = d.counts.plate || 0;
       document.getElementById('akCovCount').textContent = d.counts.ak_cov || 0;
       document.getElementById('akBareCount').textContent = d.counts.ak_bare || 0;
       document.getElementById('onlyCovCount').textContent = d.counts.only_cov || 0;
@@ -210,21 +213,22 @@ function drawOverlay(videoEl, detections, ms) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
   ctx.fillStyle = 'rgba(15,23,42,0.84)';
-  ctx.fillRect(10, 10, 345, 34);
+  ctx.fillRect(10, 10, 355, 34);
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 14px Segoe UI, sans-serif';
-  ctx.fillText(`XAMPP v5 Live | ML: ${ms} ms | Targets: ${detections.length}`, 18, 32);
+  ctx.fillText(`XAMPP v6 Live | ML: ${ms} ms | Targets: ${detections.length}`, 18, 32);
 
   detections.forEach(d => {
     const [x1, y1, x2, y2] = d.bbox;
-    ctx.strokeStyle = STROKE_COLS[d.class_id] || '#22c55e';
+    const isNoPlate = (d.class_id === 0 && d.plate_status === 'no_plate');
+    ctx.strokeStyle = isNoPlate ? '#eab308' : (STROKE_COLS[d.class_id] || '#22c55e');
     ctx.lineWidth = 4;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
     const lbl = `${d.short_label}: ${(d.confidence*100).toFixed(1)}%`;
     ctx.font = 'bold 14px Segoe UI, sans-serif';
     const tw = ctx.measureText(lbl).width;
-    const ty = Math.max(0, y1 - 27);
-    ctx.fillStyle = BG_COLS[d.class_id] || '#15803d';
+    const ty = (d.class_id === 5) ? Math.min(vh - 26, y2 + 4) : Math.max(0, y1 - 27);
+    ctx.fillStyle = isNoPlate ? '#a16207' : (BG_COLS[d.class_id] || '#15803d');
     ctx.fillRect(x1, ty, tw + 16, 25);
     ctx.fillStyle = '#fff';
     ctx.fillText(lbl, x1 + 8, ty + 17);
@@ -257,19 +261,21 @@ async function toggleWebcam() {
   const loop = async () => {
     if (!camActive) return;
     if (video.videoWidth > 0) {
-      const sc = Math.min(1.0, 640.0 / video.videoWidth);
+      const sc = Math.min(1.0, 608.0 / video.videoWidth);
       sendCanvas.width = Math.round(video.videoWidth * sc);
       sendCanvas.height = Math.round(video.videoHeight * sc);
       sendCanvas.getContext('2d').drawImage(video, 0, 0, sendCanvas.width, sendCanvas.height);
       const b64 = sendCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
       try {
+        const fdThr = document.getElementById('fdConf').value / 100.0;
         const akThr = document.getElementById('akConf').value / 100.0;
         const res = await fetch(ML_API + '/api/detect_boxes', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             image_b64: b64, orig_w: video.videoWidth, orig_h: video.videoHeight,
-            conf_fd: document.getElementById('fdConf').value / 100.0,
+            conf_fd: fdThr,
+            conf_plate: Math.max(0.60, fdThr - 0.05),
             conf_ak: akThr,
             conf_cover: akThr,
             conf_man: document.getElementById('mnConf').value / 100.0,
@@ -296,13 +302,15 @@ document.getElementById('fileInput').addEventListener('change', e => {
   r.onload = async ev => {
     if (camActive) toggleWebcam();
     const b64 = ev.target.result.split(',')[1];
+    const fdThr = document.getElementById('fdConf').value / 100.0;
     const akThr = document.getElementById('akConf').value / 100.0;
     const res = await fetch(ML_API + '/api/detect', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         image_b64: b64, source: f.name,
-        conf_fd: document.getElementById('fdConf').value / 100.0,
+        conf_fd: fdThr,
+        conf_plate: Math.max(0.60, fdThr - 0.05),
         conf_ak: akThr,
         conf_cover: akThr,
         conf_man: document.getElementById('mnConf').value / 100.0

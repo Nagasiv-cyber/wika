@@ -1,8 +1,6 @@
 <?php
 /**
- * XAMPP REST Endpoint (api_log.php) — v5 5-Class Industrial Kit & Cover-State Logger
- * - POST: Logs newly detected objects (0..4) into XAMPP MySQL (`wika_ml_db.detection_logs`)
- * - GET:  Returns summary counts for all 5 classes & latest 25 detections from XAMPP MySQL
+ * XAMPP REST Endpoint (api_log.php) — v6 6-Class Kit, Cover-State & Front-Plate Logger
  */
 header("Content-Type: application/json");
 require_once __DIR__ . "/db_config.php";
@@ -13,7 +11,7 @@ if ($err !== null) {
         "mysql_ok" => false,
         "error" => $err,
         "logs" => [],
-        "counts" => ["fd" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0]
+        "counts" => ["fd" => 0, "plate" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0]
     ]);
     exit;
 }
@@ -41,15 +39,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     exit;
 }
 
-// GET summary & recent logs across all 5 classes (with backward-compatible matching by object_name too)
-$counts = ["fd" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0];
+$counts = ["fd" => 0, "plate" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0];
 $res_c = $db->query("SELECT object_name, class_id, COUNT(*) AS cnt FROM detection_logs GROUP BY object_name, class_id");
 if ($res_c) {
     while ($row = $res_c->fetch_assoc()) {
         $cid = intval($row["class_id"]);
         $nm = $row["object_name"];
         $cnt = intval($row["cnt"]);
-        if ($nm === "Fire Sprinkler Flow Detector" || ($cid === 0 && strpos($nm, "Flow") !== false)) {
+        if ($cid === 5 || $nm === "Front Plate") {
+            $counts["plate"] += $cnt;
+        } elseif ($cid === 0 || strpos($nm, "Flow Detector") !== false) {
             $counts["fd"] += $cnt;
         } elseif ($nm === "Allen Key (With Cover)") {
             $counts["ak_cov"] += $cnt;

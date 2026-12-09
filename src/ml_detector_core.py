@@ -1,14 +1,12 @@
 """
-Ultra-Fast Real-Time 5-Class ML Object Detection Engine (v5):
-  - Class 0: Fire Sprinkler Flow Detector (WIKA FSFD Red Housing)
-  - Class 1: Allen Key (With Cover)  — Allen key inside clear ziplock pouch (yellow CAUTION side OR white back side up)
-  - Class 2: Allen Key (Without Cover) — Bare metallic L-shaped Allen key on desk/surface without cover bag
-  - Class 3: Only Cover — Empty ziplock cover pouch (yellow CAUTION side OR white back side up) WITHOUT Allen key
-  - Class 4: WIKA Manual — Operating Instructions Front Cover & Back 'Contents' Booklet at any orientation/lighting
-  - Class 5: Background / Hard Negative — Loose black zip-ties, protruding zip-tie tails, desk/cubicle edges, wall sheets, faces, clocks
-
-Engineered for fast single-pass CPU inference using multi-cue 576px proposals,
-vectorized NumPy HOG, canonical pouch-content ridge inspection, and compiled C++ HistGradientBoosting.
+Ultra-Fast Real-Time 6-Class ML Kit, Cover-State & Front-Plate Vision Engine (v6):
+  - Class 0: Fire Sprinkler Flow Detector (automatically tagged With Plate / No Plate / Side-Packed)
+  - Class 1: Allen Key (With Cover)    — Allen key inside clear ziplock pouch (yellow CAUTION or white side up, desk or U-bolt)
+  - Class 2: Allen Key (Without Cover) — Bare metallic L-shaped Allen key without cover pouch
+  - Class 3: Only Cover                — Empty ziplock cover pouch without Allen key (upright, upside-down, yellow or white)
+  - Class 4: WIKA Manual               — Front cover, back Contents booklet, or folded/tucked inside packed shipping bag
+  - Class 5: Front Plate               — Metallic silver WIKA FSFD specification plate riveted on front of Flow Detector
+  - Class 6: Background / Hard Negative
 """
 
 import math
@@ -22,7 +20,8 @@ CLASS_NAMES = {
     2: "Allen Key (Without Cover)",
     3: "Only Cover",
     4: "WIKA Manual",
-    5: "Background",
+    5: "Front Plate",
+    6: "Background",
 }
 
 SHORT_LABELS = {
@@ -31,9 +30,10 @@ SHORT_LABELS = {
     2: "Allen Key (Without Cover)",
     3: "Only Cover",
     4: "Manual",
+    5: "Front Plate",
 }
 
-TARGET_CLASS_IDS = [0, 1, 2, 3, 4]
+TARGET_CLASS_IDS = [0, 1, 2, 3, 4, 5]
 
 
 def compute_hog_64(gray_64):
@@ -50,7 +50,7 @@ def compute_hog_64(gray_64):
 
     eye8 = np.eye(8, dtype=np.float32)
     weighted = mag[:, :, None] * (w0[:, :, None] * eye8[b0] + w1[:, :, None] * eye8[b1])
-    cell_hists = weighted.reshape(4, 16, 4, 16, 8).sum(axis=(1, 3))  # (4, 4, 8)
+    cell_hists = weighted.reshape(4, 16, 4, 16, 8).sum(axis=(1, 3))
 
     blocks = []
     for r in range(3):
@@ -106,7 +106,7 @@ def clip_box(box, w, h):
     return [x1, y1, x2, y2]
 
 
-def deduplicate_boxes(boxes, iou_thresh=0.76, max_keep=105):
+def deduplicate_boxes(boxes, iou_thresh=0.73, max_keep=96):
     if not boxes:
         return []
     arr = np.asarray(boxes, dtype=np.float32)
@@ -135,19 +135,20 @@ def deduplicate_boxes(boxes, iou_thresh=0.76, max_keep=105):
 
 def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
     """
-    v5 5-Class & Cross-State Non-Maximum Suppression:
-      1. Within each class (0..4), deduplicates overlapping/nested boxes.
-      2. Mutually exclusive pouch states (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover'):
-         only one state can win on the same physical pouch!
-      3. Suppresses 'Allen Key (Without Cover)' (Class 2) if physically enclosed inside a detected
-         'Allen Key (With Cover)' or 'Only Cover' pouch!
+    v6 6-Class & Cross-State Non-Maximum Suppression:
+      1. Within each class (0..5), deduplicates overlapping/nested boxes.
+      2. Mutually exclusive pouch states (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover').
+      3. Preserves BOTH tucked 'Manual' (Class 4) AND strapped 'Allen Key (With Cover)' (Class 1) when stacked in packed kits!
+      4. Preserves 'Front Plate' (Class 5) inside 'Flow Detector' (Class 0)!
+      5. Suppresses 'Allen Key (Without Cover)' (Class 2) if overlapping/inside any detected cover pouch (Class 1 or 3)!
     """
     if not detections:
         return []
 
     per_class_kept = []
     for cid in TARGET_CLASS_IDS:
-        c_cont = 0.48 if cid in (1, 3, 4) else containment_thresh
+        c_cont = 0.44
+        c_iou = 0.26 if cid in (0, 1, 3) else iou_thresh
         cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
         kept = []
         for cand in cls_dets:
@@ -157,7 +158,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
             for prev in kept:
                 b2 = prev["bbox"]
                 a2 = max(1, (b2[2] - b2[0]) * (b2[3] - b2[1]))
-                if compute_iou(b1, b2) >= iou_thresh:
+                if compute_iou(b1, b2) >= c_iou:
                     suppress = True
                     break
                 inter = compute_intersection_area(b1, b2)
@@ -168,7 +169,6 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
                 kept.append(cand)
         per_class_kept.extend(kept)
 
-    # Cross-class resolution between pouch classes (1 vs 3) and pouch-vs-manual (1/3 vs 4)
     pouch_and_other = sorted(per_class_kept, key=lambda d: d["confidence"], reverse=True)
     resolved = []
     for cand in pouch_and_other:
@@ -185,18 +185,18 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
             iou = compute_iou(b1, b2)
             inter = compute_intersection_area(b1, b2)
             min_cont = inter / float(min(a1, a2))
-            # Mutually exclusive pouch states (With Cover vs Only Cover)
-            if {cid1, cid2} == {1, 3} and (iou >= 0.28 or min_cont >= 0.50):
+            if {cid1, cid2} == {1, 3} and (iou >= 0.25 or min_cont >= 0.45):
                 conflict = True
                 break
-            # Manual vs White-back Cover overlap
-            if cid1 in (1, 3, 4) and cid2 in (1, 3, 4) and iou >= 0.48:
+            if cid1 in (1, 3) and cid2 == 4 and iou >= 0.76:
+                conflict = True
+                break
+            if cid1 == 4 and cid2 in (1, 3) and iou >= 0.76:
                 conflict = True
                 break
         if not conflict:
             resolved.append(cand)
 
-    # Finally, any Class 2 ('Allen Key (Without Cover)') enclosed inside a detected pouch (Class 1 or 3) is part of that pouch!
     pouches = [d for d in resolved if d["class_id"] in (1, 3)]
     final_dets = []
     for d in resolved:
@@ -208,7 +208,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
             for p in pouches:
                 pb = p["bbox"]
                 inter = compute_intersection_area(b, pb)
-                if (pb[0] <= cx <= pb[2] and pb[1] <= cy <= pb[3]) or (inter / float(ab) >= 0.38):
+                if (pb[0] <= cx <= pb[2] and pb[1] <= cy <= pb[3]) or (inter / float(ab) >= 0.30) or (compute_iou(b, pb) >= 0.20):
                     inside_pouch = True
                     break
             if inside_pouch:
@@ -232,6 +232,8 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
 
     if mode == "strict":
         cond = ((H <= 8) | (H >= 167)) & (S >= 115) & (V >= 45) & ((r - g) >= 38) & (A >= 150) & ((A - B_lab) >= 10)
+    elif mode == "packed_shadow":
+        cond = ((H <= 12) | (H >= 164)) & (S >= 62) & (V >= 18) & ((r - g) >= 15) & (A >= 136)
     else:
         cond = ((H <= 9) | (H >= 165)) & (S >= 85) & (V >= 30) & ((r - g) >= 24) & (r * 100 >= (g + 1) * 138) & (A >= 141) & ((A - B_lab) >= 5)
     return (cond.astype(np.uint8)) * 255
@@ -257,7 +259,6 @@ def compute_yellow_sticker_mask(hsv, bgr=None, soft=False):
 
 
 def compute_thin_red_zipper_mask(img_bgr, hsv):
-    """Extracts thin red heat-seal ziplock lines while excluding solid red Flow Detector housings."""
     H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     g = img_bgr[:, :, 1].astype(np.int16)
     r = img_bgr[:, :, 2].astype(np.int16)
@@ -268,7 +269,7 @@ def compute_thin_red_zipper_mask(img_bgr, hsv):
 
 
 # -------------------------------------------------------------------------
-# Stage 1: Ultra-Fast 5-Class Multi-Cue Proposal Generators (at ~576px)
+# Stage 1: Ultra-Fast 6-Class Multi-Cue Proposal Generators (at ~576px)
 # -------------------------------------------------------------------------
 
 def _propose_red_housings(img_bgr, hsv, lab):
@@ -277,12 +278,13 @@ def _propose_red_housings(img_bgr, hsv, lab):
     min_side = max(11, int(min(h, w) * 0.024))
     min_area = min_side * min_side
 
-    for mode in ["standard", "strict"]:
+    for mode in ["standard", "strict", "packed_shadow"]:
         rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode=mode)
         if np.count_nonzero(rmask) < min_area // 2:
             continue
         k_bridge_h = max(13, int(h * 0.045))
-        for ksize in [(5, 5), (9, k_bridge_h)]:
+        ksizes = [(17, 17)] if mode == "packed_shadow" else [(5, 5), (9, k_bridge_h)]
+        for ksize in ksizes:
             closed = cv2.morphologyEx(rmask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, ksize))
             opened = cv2.morphologyEx(closed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             nl, _, stats, _ = cv2.connectedComponentsWithStats(opened)
@@ -290,13 +292,18 @@ def _propose_red_housings(img_bgr, hsv, lab):
                 x, y, bw, bh, area = stats[i]
                 if bw < min_side or bh < min_side or area < min_area:
                     continue
+                if mode == "packed_shadow" and area < min_area * 5:
+                    continue
                 aspect = bw / float(bh)
-                if 0.35 <= aspect <= 2.2:
+                if 0.35 <= aspect <= 2.3:
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
                     px, py = int(bw * 0.04), int(bh * 0.04)
                     proposals.append(clip_box([x - px, y, x + bw + px, y + int(bh * 1.15)], w, h))
+                    if mode == "packed_shadow":
+                        # Include gray conduit top plate when viewing packed Flow Detector from top/angle
+                        proposals.append(clip_box([x - px, y - int(bh * 0.18), x + bw + px, y + bh + py], w, h))
 
-                if bw > 0.62 * w and bh > 0.35 * h:
+                if mode != "packed_shadow" and bw > 0.62 * w and bh > 0.35 * h:
                     sub_gray = cv2.cvtColor(img_bgr[y:y+bh, x:x+bw], cv2.COLOR_BGR2GRAY)
                     sub_red = rmask[y:y+bh, x:x+bw] > 0
                     col_score = sub_gray.mean(axis=0) + 0.6 * (sub_red.mean(axis=0) * 255.0)
@@ -313,12 +320,59 @@ def _propose_red_housings(img_bgr, hsv, lab):
     return proposals
 
 
+def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
+    """
+    Fast Metallic Front Specification Plate ('WIKA FSFD 4') Proposer (<1.5 ms):
+      - Searches inside detected red Flow Detector housings for neutral silver/gray rectangular nameplates
+        that have solid crimson red housing above them (strictly distinguishing front plates from top 'TESTED' conduit end-plates!).
+    """
+    h, w = img_bgr.shape[:2]
+    if not red_proposals:
+        return []
+    S, V = hsv[:, :, 1], hsv[:, :, 2]
+    rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="standard") > 0
+    plate_props = []
+
+    checked_housings = deduplicate_boxes(red_proposals, iou_thresh=0.55, max_keep=8)
+    for rx1, ry1, rx2, ry2 in checked_housings:
+        rw, rh = rx2 - rx1, ry2 - ry1
+        if rw < 36 or rh < 44:
+            continue
+        sub_s = S[ry1:ry2, rx1:rx2]
+        sub_v = V[ry1:ry2, rx1:rx2]
+        sub_r = rmask[ry1:ry2, rx1:rx2]
+        gray_metal = ((sub_s < 66) & (sub_v > 56) & (sub_v < 222) & (~sub_r)).astype(np.uint8) * 255
+        mask_in = np.zeros_like(gray_metal)
+        y_lo, y_hi = int(rh * 0.44), int(rh * 0.91)
+        x_lo, x_hi = int(rw * 0.10), int(rw * 0.94)
+        if y_hi <= y_lo + 10 or x_hi <= x_lo + 16:
+            continue
+        raw_in = np.zeros_like(gray_metal)
+        raw_in[y_lo:y_hi, x_lo:x_hi] = gray_metal[y_lo:y_hi, x_lo:x_hi]
+        for ko, kc in [((5, 5), (11, 15)), ((2, 2), (7, 11)), ((1, 1), (5, 9))]:
+            mask_in = cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones(ko, np.uint8))
+            mask_in = cv2.morphologyEx(mask_in, cv2.MORPH_CLOSE, np.ones(kc, np.uint8))
+
+            nl, _, st, _ = cv2.connectedComponentsWithStats(mask_in)
+            for i in range(1, nl):
+                px, py, pw, ph, area = st[i]
+                if pw < int(rw * 0.32) or ph < int(rh * 0.11) or area < int(0.040 * rw * rh):
+                    continue
+                asp = pw / float(max(1, ph))
+                if not (1.18 <= asp <= 3.35):
+                    continue
+                ay1 = max(0, py - int(ph * 1.15))
+                red_above = float(sub_r[ay1:max(ay1 + 3, py), px:px + pw].mean())
+                red_inside = float(sub_r[py:py + ph, px:px + pw].mean())
+                if red_above >= 0.26 and red_inside <= 0.10:
+                    plate_props.append(clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h))
+    return plate_props
+
+
 def _propose_cover_pouches(img_bgr, gray, hsv):
     """
-    v5 Universal Cover Pouch Proposer (for BOTH 'Allen Key (With Cover)' AND 'Only Cover'):
-      - Cue P1: Bridged thin red ziplock lines (merges across black zip-ties!) -> projects exact square pouch body.
-      - Cue P2: Yellow CAUTION sticker rectangles (standard, overexposed phone glare, or double-bagged assembly) -> expands to pouch bounds.
-      - Cue P3: Smooth cool-white sticker-back rectangles (flipped upside-down covers!) -> expands to pouch bounds.
+    v6 Universal Cover Pouch Proposer (for BOTH 'Allen Key (With Cover)' AND 'Only Cover'):
+      - Proposes upright, upside-down (zipper at bottom!), 90-deg rotated, yellow-up, and white-up pouches.
     """
     h, w = img_bgr.shape[:2]
     sf = max(0.35, min(h, w) / 768.0)
@@ -337,20 +391,17 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
 
     sticker_union = np.maximum(ymask_clean, cool_white)
 
-    # Cue P1: Thin Red Ziplock Lines (bridged across black zip-ties!)
     thin_red = compute_thin_red_zipper_mask(img_bgr, hsv)
     kw_bridge = max(15, int(27 * sf))
     kh_bridge = max(5, int(9 * sf))
 
-    # Horizontal ziplock lines (upright or upside-down pouches)
     horiz_zip = cv2.morphologyEx(thin_red, cv2.MORPH_CLOSE, np.ones((kh_bridge, kw_bridge), np.uint8))
     nl_hz, _, st_hz, _ = cv2.connectedComponentsWithStats(horiz_zip)
     for i in range(1, nl_hz):
         zx, zy, zbw, zbh, _ = st_hz[i]
-        if zbw < int(55 * sf) or (zbw / float(max(1, zbh))) < 3.2 or zbw > int(0.88 * w):
+        if zbw < int(52 * sf) or (zbw / float(max(1, zbh))) < 3.0 or zbw > int(0.88 * w):
             continue
         pad = max(4, int(0.025 * zbw))
-        # Check sticker density below vs above zipper line
         by1_dn, by2_dn = max(0, zy - pad), min(h, int(zy + 1.04 * zbw))
         by1_up, by2_up = max(0, int(zy + zbh - 1.04 * zbw)), min(h, zy + zbh + pad)
         px1, px2 = max(0, zx - pad), min(w, zx + zbw + pad)
@@ -361,28 +412,27 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
         if dn_fill >= 0.06:
             proposals.append(clip_box([px1, by1_dn, px2, by2_dn], w, h))
             proposals.append(clip_box([px1, by1_dn, px2, min(h, int(zy + 0.96 * zbw))], w, h))
-        if up_fill >= 0.09 and dn_fill < 0.14:
+        if up_fill >= 0.06:
             proposals.append(clip_box([px1, by1_up, px2, by2_up], w, h))
+            proposals.append(clip_box([px1, max(0, int(zy + zbh - 0.96 * zbw)), px2, by2_up], w, h))
 
-    # Vertical ziplock lines (90-degree rotated pouches)
     vert_zip = cv2.morphologyEx(thin_red, cv2.MORPH_CLOSE, np.ones((kw_bridge, kh_bridge), np.uint8))
     nl_vz, _, st_vz, _ = cv2.connectedComponentsWithStats(vert_zip)
     for i in range(1, nl_vz):
         zx, zy, zbw, zbh, _ = st_vz[i]
-        if zbh < int(55 * sf) or (zbh / float(max(1, zbw))) < 3.2 or zbh > int(0.88 * h):
+        if zbh < int(52 * sf) or (zbh / float(max(1, zbw))) < 3.0 or zbh > int(0.88 * h):
             continue
         pad = max(4, int(0.025 * zbh))
         py1, py2 = max(0, zy - pad), min(h, zy + zbh + pad)
         bx1_rt, bx2_rt = max(0, zx - pad), min(w, int(zx + 1.04 * zbh))
         bx1_lt, bx2_lt = max(0, int(zx + zbw - 1.04 * zbh)), min(w, zx + zbw + pad)
         rt_fill = float((sticker_union[py1:py2, bx1_rt:bx2_rt] > 0).mean()) if bx2_rt > bx1_rt + 12 else 0.0
-        lt_fill = float((sticker_union[py1:py2, bx1_lt:bx2_lt] > 0).mean()) if bx2_lt > bx1_lt + 12 else 0.0
-        if rt_fill >= 0.08 and rt_fill >= lt_fill:
+        lt_fill = float((sticker_union[py1:py2, bx1_lt:bx2_lt] > 0).mean()) if bx1_lt > bx1_lt + 12 else 0.0
+        if rt_fill >= 0.07:
             proposals.append(clip_box([bx1_rt, py1, bx2_rt, py2], w, h))
-        elif lt_fill >= 0.08:
+        if lt_fill >= 0.07:
             proposals.append(clip_box([bx1_lt, py1, bx2_lt, py2], w, h))
 
-    # Cue P2: Yellow CAUTION Sticker Expansion (works even when red zipper is glared out or double-bagged!)
     nl_y, _, st_y, _ = cv2.connectedComponentsWithStats(ymask_clean)
     for i in range(1, nl_y):
         yx, yy, ybw, ybh, yarea = st_y[i]
@@ -392,13 +442,12 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
         if not (0.45 <= asp <= 3.2):
             continue
         ex = int(ybw * 0.25)
-        ey_top = int(ybh * 0.54)
-        ey_bot = int(ybh * 0.64)
-        proposals.append(clip_box([yx - ex, yy - ey_top, yx + ybw + ex, yy + ybh + ey_bot], w, h))
-        # Extended lower pouch expansion when sticker sits high or top is clipped (audit_01, scene_07, calib_01)
+        proposals.append(clip_box([yx - ex, yy - int(ybh * 0.54), yx + ybw + ex, yy + ybh + int(ybh * 0.64)], w, h))
         proposals.append(clip_box([yx - int(ybw * 0.28), yy - int(ybh * 0.35), yx + ybw + int(ybw * 0.28), yy + ybh + int(ybh * 0.96)], w, h))
+        # Tucked-manual regions behind/above strapped U-bolt CAUTION pouch in packed assemblies:
+        proposals.append(clip_box([yx - int(ybw * 0.15), yy - int(ybh * 1.45), yx + ybw + int(ybw * 0.38), yy - int(ybh * 0.08)], w, h))
+        proposals.append(clip_box([yx, yy - int(ybh * 1.10), yx + ybw + int(ybw * 0.55), yy + int(ybh * 0.72)], w, h))
 
-    # Cue P3: Smooth Cool-White Sticker-Back Card Expansion
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
     ink = (bh_ink > 16) & (S < 80)
     nl_w, _, st_w, _ = cv2.connectedComponentsWithStats(cool_white)
@@ -409,32 +458,34 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
             continue
         if carea < 0.004 * img_area or carea > 0.20 * img_area:
             continue
-        # Exclude architectural walls/boards touching outer image edges
         if cx <= 3 or cy <= 3 or (cx + cbw) >= (w - 3) or (cy + cbh) >= (h - 3):
             continue
         rect_fill = carea / float(max(1, cbw * cbh))
         asp = cbw / float(max(1, cbh))
         if rect_fill < 0.65 or not (0.45 <= asp <= 2.6):
             continue
-        # Smooth white pouch cards have almost no printed text lines (unlike Manual booklets!)
         ink_frac = float(ink[cy+3:max(cy+4, cy+cbh-3), cx+3:max(cx+4, cx+cbw-3)].mean())
         if ink_frac <= 0.045:
             ex = int(cbw * 0.25)
-            ey_top = int(cbh * 0.56)
-            ey_bot = int(cbh * 0.62)
-            proposals.append(clip_box([cx - ex, cy - ey_top, cx + cbw + ex, cy + cbh + ey_bot], w, h))
+            # Propose both upright expansion and upside-down (bottom-zipper) expansion!
+            proposals.append(clip_box([cx - ex, cy - int(cbh * 0.56), cx + cbw + ex, cy + cbh + int(cbh * 0.62)], w, h))
+            proposals.append(clip_box([cx - ex, cy - int(cbh * 0.30), cx + cbw + ex, cy + cbh + int(cbh * 0.95)], w, h))
 
     return proposals
 
 
 def _propose_manual_booklets(img_bgr, gray, hsv):
     h, w = img_bgr.shape[:2]
+    sf = max(0.35, min(h, w) / 768.0)
     proposals = []
-    S, V = hsv[:, :, 1], hsv[:, :, 2]
+    H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     b_ch = img_bgr[:, :, 0].astype(np.int16)
     r_ch = img_bgr[:, :, 2].astype(np.int16)
 
-    ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv, bgr=img_bgr, soft=True), np.ones((7, 7), np.uint8))
+    ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv, bgr=img_bgr, soft=True), np.ones((9, 9), np.uint8))
+    rmask_dil = cv2.dilate((((H <= 13) | (H >= 164)) & (S >= 45) & (V >= 30)).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
+    gmask_dil = cv2.dilate(((H >= 45) & (H <= 95) & (S >= 35)).astype(np.uint8) * 255, np.ones((13, 13), np.uint8))
+
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
     ink = ((bh_ink > 14) & (S < 85) & (ymask_dil == 0)).astype(np.uint8) * 255
 
@@ -460,28 +511,27 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
                 if ink_inside >= 0.015:
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
 
-    ink_on_light = cv2.bitwise_and(ink, ((S < 55) & (V > 135)).astype(np.uint8) * 255)
-    kw = max(15, int(w * 0.07))
-    kh = max(19, int(h * 0.09))
-    grouped = cv2.morphologyEx(ink_on_light, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (kw, kh)))
-    nl2, _, st2, _ = cv2.connectedComponentsWithStats(grouped)
-    for i in range(1, nl2):
-        x, y, bw, bh, _ = st2[i]
-        if bw >= 45 and bh >= 55 and (0.48 <= (bw / float(bh)) <= 1.75):
-            pad_x, pad_y = int(bw * 0.08), int(bh * 0.10)
-            proposals.append(clip_box([x - pad_x, y - pad_y, x + bw + pad_x, y + bh + pad_y], w, h))
+    # Tucked-Manual Printed-Ink Proposer (isolates folded 'Contents' / 'Operating instructions' booklets from touching white paddles!)
+    white_nb = cv2.dilate(((S < 50) & (V > 122)).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
+    p_ink = ((gray < 132) & (bh_ink > 20) & (S < 65) & (white_nb > 0) & (ymask_dil == 0) & (rmask_dil == 0) & (gmask_dil == 0)).astype(np.uint8) * 255
+    for kw, kh in [(max(13, int(25 * sf)), max(19, int(35 * sf))), (max(23, int(45 * sf)), max(13, int(25 * sf)))]:
+        grp = cv2.morphologyEx(p_ink, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (kw, kh)))
+        nl_t, _, st_t, _ = cv2.connectedComponentsWithStats(grp)
+        for i in range(1, nl_t):
+            x, y, bw, bh_c, a = st_t[i]
+            if max(bw, bh_c) >= int(52 * sf) and min(bw, bh_c) >= int(24 * sf) and a >= int(800 * sf * sf):
+                asp = bw / float(max(1, bh_c))
+                if 0.32 <= asp <= 3.6:
+                    px, py = int(bw * 0.14), int(bh_c * 0.16)
+                    proposals.append(clip_box([x - px, y - py, x + bw + px, y + bh_c + py], w, h))
+                    # When right-hand header ('EN | Operating instructions') peeks out on packed top view, also propose leftward sheet span!
+                    if asp < 1.1 and x > int(0.45 * w) and y < int(0.45 * h):
+                        proposals.append(clip_box([x - int(bw * 2.4), y - py, x + bw + px, y + bh_c + py], w, h))
 
     return proposals
 
 
 def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
-    """
-    v5 Bare Allen Key ('Allen Key (Without Cover)') Proposal Generator:
-      - Captures bare chrome/steel Allen keys on wood/desks (kit_10, kit_11, overhead video),
-        white phone screens/catalogs (calib_02, calib_03, ref_08), and colored workbenches.
-      - Strictly rejects protruding matte-black zip-tie tails above red ziplock lines,
-        desk border trim, and tall vertical cubicle/wall partition edges!
-    """
     h, w = img_bgr.shape[:2]
     sf = max(0.35, min(h, w) / 768.0)
     proposals = []
@@ -492,13 +542,12 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
     thin_red = compute_thin_red_zipper_mask(img_bgr, hsv)
     rmask_dil = cv2.dilate(np.maximum(compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab), thin_red), np.ones((5, 5), np.uint8))
 
-    # Bridged horizontal red bag-zipper lines for local zip-tie tail suppression
     zipper_lines = []
     horiz_zip = cv2.morphologyEx(thin_red, cv2.MORPH_CLOSE, np.ones((max(5, int(9 * sf)), max(15, int(27 * sf))), np.uint8))
     nl_r, _, st_r, _ = cv2.connectedComponentsWithStats(horiz_zip)
     for ri in range(1, nl_r):
         rx, ry, rbw, rbh, _ = st_r[ri]
-        if rbw >= int(48 * sf) and (rbw / float(max(1, rbh))) >= 3.2:
+        if rbw >= int(48 * sf) and (rbw / float(max(1, rbh))) >= 3.0:
             zipper_lines.append((rx, rx + rbw, ry + rbh // 2))
 
     k_bh = max(11, int(19 * sf) | 1)
@@ -534,13 +583,11 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
                 continue
 
             asp_c = bw / float(max(1, bh_c))
-            # Reject outer camera-border strips, desk-to-wall seams, and tall cubicle partition edges!
             if (x <= int(0.03 * w) or (x + bw) >= int(0.95 * w)) and asp_c < 0.32 and bh_c > int(0.30 * h):
                 continue
             if bh_c > int(0.58 * h) and asp_c < 0.30:
                 continue
 
-            # Local per-bag protruding matte-black zip-tie tail rejection!
             is_local_ziptie_tail = False
             cx_comp = x + bw * 0.5
             for zx1, zx2, zy in zipper_lines:
@@ -562,7 +609,6 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
             if pass_idx in (0, 1) and bh_c <= int(0.55 * h):
                 valid_metallic_boxes.append([x, y, x + bw, y + bh_c, area, p90_v])
 
-            # Reject straight matte-black loose zip-ties (kit_09 / loose desk zip-tie)
             if (minor / major) < 0.105 and p90_v < 118.0:
                 continue
 
@@ -572,7 +618,6 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
                 if pass_idx in (0, 1):
                     proposals.append(clip_box([x - 1, y - 1, x + bw + 1, y + bh_c + 1], w, h))
 
-    # Bridge shiny bare-key arm + shaft fragments ONLY when spatially close (never across entire table height!)
     if len(valid_metallic_boxes) >= 2:
         top_frags = sorted(valid_metallic_boxes, key=lambda b: b[4], reverse=True)[:5]
         for idx_a in range(len(top_frags)):
@@ -581,7 +626,6 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
                 ux1, uy1 = min(fa[0], fb[0]), min(fa[1], fb[1])
                 ux2, uy2 = max(fa[2], fb[2]), max(fa[3], fb[3])
                 uw, uh = ux2 - ux1, uy2 - uy1
-                # Gap between fragments must be small (< 35*sf) and union cannot be a tall wall seam!
                 gap_x = max(0, max(fa[0], fb[0]) - min(fa[2], fb[2]))
                 gap_y = max(0, max(fa[1], fb[1]) - min(fa[3], fb[3]))
                 if gap_x <= int(35 * sf) and gap_y <= int(35 * sf):
@@ -590,12 +634,13 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
                         proposals.append(clip_box([ux1 - pad, uy1 - pad, ux2 + pad, uy2 + pad], w, h))
                         proposals.append(clip_box([ux1 - 1, uy1 - 1, ux2 + 1, uy2 + 1], w, h))
 
-    # Local White/Light Card Interior Object Extractor (phone screens calib_02/03 & studio ref_08)
+    # Local White Card Interior Object Extractor — ONLY for large phone screens/catalog cards (>= 12% of frame area),
+    # NEVER small white pouch sticker cards!
     white_surf = ((S < 58) & (V > 175)).astype(np.uint8) * 255
     white_surf = cv2.morphologyEx(white_surf, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     cnt_res = cv2.findContours(white_surf, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     w_contours = cnt_res[0] if len(cnt_res) == 2 else cnt_res[1]
-    min_card_area = 0.04 * w * h
+    min_card_area = 0.12 * w * h
     for wc in w_contours:
         if cv2.contourArea(wc) < min_card_area:
             continue
@@ -606,7 +651,7 @@ def _propose_bare_allen_keys(img_bgr, gray, hsv, lab):
         if np.count_nonzero(inner_card) < 300:
             continue
         c_white = float(np.percentile(gray[white_surf > 0], 75))
-        dark_in = ((gray.astype(np.float32) < c_white - 18.0) & (S < 95) & (inner_card > 0)).astype(np.uint8) * 255
+        dark_in = ((gray.astype(np.float32) < c_white - 28.0) & (S < 95) & (inner_card > 0)).astype(np.uint8) * 255
         dark_in = cv2.morphologyEx(dark_in, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         dark_in = cv2.morphologyEx(dark_in, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         nl_c, _, st_c, _ = cv2.connectedComponentsWithStats(dark_in)
@@ -633,7 +678,7 @@ def _propose_multiscale_windows(img_bgr):
     return proposals
 
 
-def propose_regions(img_bgr, include_grid=False, max_scan_dim=576):
+def propose_regions(img_bgr, include_grid=False, max_scan_dim=544):
     h_orig, w_orig = img_bgr.shape[:2]
     scale = float(max_scan_dim) / max(h_orig, w_orig) if max(h_orig, w_orig) > max_scan_dim else 1.0
     scan_img = cv2.resize(img_bgr, (int(w_orig * scale), int(h_orig * scale)), interpolation=cv2.INTER_AREA) if scale < 1.0 else img_bgr
@@ -642,16 +687,20 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=576):
     hsv = cv2.cvtColor(scan_img, cv2.COLOR_BGR2HSV)
     lab = cv2.cvtColor(scan_img, cv2.COLOR_BGR2LAB)
 
+    red_props = _propose_red_housings(scan_img, hsv, lab)
+    plate_props = _propose_front_plates(scan_img, hsv, lab, red_props)
+
     props = []
-    props.extend(_propose_red_housings(scan_img, hsv, lab))
+    props.extend(plate_props)
+    props.extend(red_props)
     props.extend(_propose_manual_booklets(scan_img, gray, hsv))
     props.extend(_propose_cover_pouches(scan_img, gray, hsv))
     props.extend(_propose_bare_allen_keys(scan_img, gray, hsv, lab))
     if include_grid:
         props.extend(_propose_multiscale_windows(scan_img))
 
-    dedup_thr = 0.86 if include_grid else 0.76
-    max_k = 160 if include_grid else 105
+    dedup_thr = 0.85 if include_grid else 0.73
+    max_k = 165 if include_grid else 96
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -660,7 +709,7 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=576):
 
 
 # -------------------------------------------------------------------------
-# Stage 2: Fast 412-D Multi-Modal + Pouch-Content Feature Extraction (5 Target Classes)
+# Stage 2: Fast 416-D Multi-Modal + Pouch + Plate Feature Extraction
 # -------------------------------------------------------------------------
 
 def extract_allen_foreground_mask(patch_bgr, gray, hsv):
@@ -781,7 +830,7 @@ def compute_contour_topology_features(mask_64, v_channel_64):
         glint_p90,
         glint_contrast,
         *log_hu[:5],
-    ], dtype=np.float32)  # 18-D
+    ], dtype=np.float32)
     return topo, canon_32
 
 
@@ -789,28 +838,26 @@ _K_BAR_H = np.array([[-1, -1, -1, -1, -1], [0, 0, 0, 0, 0], [2, 2, 2, 2, 2], [0,
 _K_BAR_V = _K_BAR_H.T
 
 
-def compute_pouch_inspection_features(roi_bgr):
+def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
     """
-    16-D Canonical Cover-Pouch & Allen-Key Presence Feature Extractor:
-      - Canonicalizes 96x96 patch orientation so any thin red ziplock border sits at the top (y < 24).
-      - Cleanly separates:
-          * Class 1 'Allen Key (With Cover)' (pouch + sticker + metallic shaft/bend or diagonal bar on white card)
-          * Class 3 'Only Cover' (pouch + sticker, background-subtracted metallic bar absent!)
-          * Class 2 'Allen Key (Without Cover)' (bare metallic L-key with NO pouch/sticker/zipper!)
+    20-D Canonical Cover-Pouch & Front-Plate Inspection Vector (indices 396..415):
+      - Canonicalizes 96x96 pouch orientation by rotating any thin red ziplock border to top (y < 24) —
+        automatically handling upside-down empty covers (audit_09!) and 90-deg sideways covers!
+      - Adds 4 dedicated metallic silver Front Plate ('WIKA FSFD 4') features (achromatic gray core,
+        crimson red outer rim border, silver rivet specular peaks, fine engraved plate typography).
     """
     p = cv2.resize(roi_bgr, (96, 96), interpolation=cv2.INTER_AREA)
     hsv0 = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
     thin_r0 = compute_thin_red_zipper_mask(p, hsv0) > 0
 
-    # Check which of the 4 borders (top, right, bottom, left) has the strongest red ziplock line
     edge_scores = [
-        float(thin_r0[:24, :].mean()),       # 0: top (upright)
-        float(thin_r0[:, 72:].mean()),       # 1: right -> rotate 90 CCW
-        float(thin_r0[72:, :].mean()),       # 2: bottom -> rotate 180
-        float(thin_r0[:, :24].mean()),       # 3: left -> rotate 270 CCW
+        float(thin_r0[:24, :].mean()),
+        float(thin_r0[:, 72:].mean()),
+        float(thin_r0[72:, :].mean()),
+        float(thin_r0[:, :24].mean()),
     ]
     best_side = int(np.argmax(edge_scores))
-    if edge_scores[best_side] >= 0.008 and best_side > 0:
+    if edge_scores[best_side] >= 0.006 and best_side > 0:
         p = np.rot90(p, k=best_side).copy()
 
     g = cv2.cvtColor(p, cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -825,19 +872,17 @@ def compute_pouch_inspection_features(roi_bgr):
     zip_cols = np.where(top_zip.any(axis=0))[0]
     zipper_span = float((zip_cols.max() - zip_cols.min()) / 96.0) if len(zip_cols) >= 6 else 0.0
 
-    # Central yellow CAUTION sticker vs central smooth cool-white sticker card
     ymask_full = compute_yellow_sticker_mask(hsv, bgr=p, soft=True)
     ymask = np.zeros((96, 96), dtype=np.uint8)
     ymask[18:82, 10:86] = ymask_full[18:82, 10:86]
     yellow_frac = float((ymask > 0).mean())
 
     wmask = np.zeros((96, 96), dtype=np.uint8)
-    w_cond = (S[20:78, 14:82] < 46) & (V[20:78, 14:82] > 136) & ((bmr[20:78, 14:82] >= 4) | (V[20:78, 14:82] > 176))
+    w_cond = (S[20:78, 14:82] < 48) & (V[20:78, 14:82] > 132) & ((bmr[20:78, 14:82] >= 2) | (V[20:78, 14:82] > 176))
     wmask[20:78, 14:82] = (w_cond.astype(np.uint8)) * 255
     w_closed = cv2.morphologyEx(wmask, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
     white_card_frac = float((w_closed > 0).mean())
 
-    # Check if white region touches outer 4px border of ROI (full-page Manual or white phone screen vs centered pouch card!)
     outer_white = ((S < 52) & (V > 140) & ((bmr >= -2) | (V > 178)))
     border_white_frac = float(np.concatenate([
         outer_white[:4, :].ravel(), outer_white[-4:, :].ravel(),
@@ -846,7 +891,6 @@ def compute_pouch_inspection_features(roi_bgr):
     centered_white_card = max(0.0, white_card_frac - 0.55 * border_white_frac)
     pouch_sticker_score = max(yellow_frac, centered_white_card)
 
-    # Diagonal metallic bar crossing directly across smooth white sticker card (kit_01!)
     w_inner = cv2.erode(w_closed, np.ones((7, 7), np.uint8))
     card_contrast = 0.0
     card_dark_bar = 0.0
@@ -858,7 +902,6 @@ def compute_pouch_inspection_features(roi_bgr):
 
     sticker_dil = cv2.dilate(np.maximum(ymask, w_closed), np.ones((7, 7), np.uint8))
 
-    # Directional 2nd-derivative metallic bar ridge response (horizontal shaft & vertical short arm)
     rh = np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_H))
     rv = np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_V))
     bh_m = cv2.morphologyEx(g_u8, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
@@ -869,9 +912,8 @@ def compute_pouch_inspection_features(roi_bgr):
     valid[93:, :] = False
     valid[:, :3] = False
     valid[:, 93:] = False
-    valid[:42, 35:61] = False  # exclude top-center black zip-tie head/stem
+    valid[:42, 35:61] = False
 
-    # Upper clear plastic reference zone (y in 18..36, outside zip-tie) measures background wood grain!
     ref_zone = (sticker_dil == 0) & (S < 82)
     ref_zone[:18, :] = False
     ref_zone[36:, :] = False
@@ -912,7 +954,20 @@ def compute_pouch_inspection_features(roi_bgr):
         + (0.85 if card_contrast > 0.65 else 0.0)
         + 0.35 * max_h_arm
     )
-    is_bare_no_pouch = 1.0 if (zipper_span < 0.15 and yellow_frac < 0.04 and centered_white_card < 0.06) else 0.0
+
+    # 4 Dedicated Silver Metallic Front Plate ('WIKA FSFD 4') Features (indices 412..415)
+    S64, V64 = hsv_64[:, :, 1], hsv_64[:, :, 2]
+    silver_core = ((S64[10:54, 10:54] < 64) & (V64[10:54, 10:54] > 58) & (V64[10:54, 10:54] < 185)).mean()
+    # Red crimson outer rim on 64x64 patch (front plate sits directly on red housing!)
+    H64 = hsv_64[:, :, 0]
+    red64 = (((H64 <= 12) | (H64 >= 165)) & (S64 >= 75) & (V64 >= 30))
+    rim_mask = np.ones((64, 64), dtype=bool)
+    rim_mask[8:56, 8:56] = False
+    plate_red_rim = float(red64[rim_mask].mean())
+    # Left & right midpoint silver rivet glints (x in [0..14] and [50..64], y in [22..42])
+    rivet_glint = 0.5 * (float(V64[22:42, :14].max()) + float(V64[22:42, 50:].max())) / 255.0
+    bh_plate = cv2.morphologyEx(gray_64, cv2.MORPH_BLACKHAT, np.ones((5, 5), np.uint8))
+    plate_engraved_text = float((bh_plate[10:54, 10:54] > 10).mean())
 
     return np.array([
         min(1.0, has_red_zipper * 12.0),
@@ -930,20 +985,16 @@ def compute_pouch_inspection_features(roi_bgr):
         float(max_h_arm),
         np.clip(bot_bh_excess, -1.5, 2.5),
         min(1.5, bot_th / 48.0),
-        min(3.0, allen_in_pouch_score) + 0.0 * is_bare_no_pouch,  # index 411; bare flag encoded via zipper+sticker=0
-    ], dtype=np.float32)  # 16-D
+        min(3.0, allen_in_pouch_score),
+        float(silver_core),
+        plate_red_rim,
+        rivet_glint,
+        plate_engraved_text,
+    ], dtype=np.float32)  # 20-D
 
 
 def extract_roi_features(roi_bgr):
-    """
-    Fast 412-D Multi-Modal Feature Vector for 5 Target Classes (+ Background Class 5):
-      - 288-D Vectorized HOG (0..287)
-      -  24-D HSV Histogram (288..311)
-      -  34-D Geometry, Color, Skin, Paper, Ink & Metal-Symmetry Vector (312..345)
-      -  18-D Contour Topology, Solidity, Defect Depth, Hole Count & Glint (346..363)
-      -  32-D Canonical 32x32 PCA-Aligned Shape HOG (364..395)
-      -  16-D Canonical Cover-Pouch & Allen-Key Presence Inspection Vector (396..411)
-    """
+    """Fast 416-D Multi-Modal Feature Vector for 6 Target Classes (+ Background Class 6)."""
     h_orig, w_orig = roi_bgr.shape[:2]
     aspect_wh = w_orig / float(max(1, h_orig))
     log_aspect = math.log(max(1e-3, aspect_wh))
@@ -965,7 +1016,7 @@ def extract_roi_features(roi_bgr):
         v_hist / (v_hist.sum() + 1e-6),
     ]).astype(np.float32)
 
-    red_std = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="standard") > 0).astype(np.float32)
+    red_std = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="packed_shadow") > 0).astype(np.float32)
     red_strict = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="strict") > 0).astype(np.float32)
     skin_m = compute_skin_mask(patch).astype(np.float32)
     yellow_m = (compute_yellow_sticker_mask(hsv, bgr=patch, soft=True) > 0).astype(np.float32)
@@ -1055,28 +1106,30 @@ def extract_roi_features(roi_bgr):
     fg_mask_64 = extract_allen_foreground_mask(patch, gray, hsv)
     topo_vec, canon_32 = compute_contour_topology_features(fg_mask_64, V)
     canon_hog_vec = compute_hog_32(canon_32)
-    pouch_vec = compute_pouch_inspection_features(roi_bgr)
+    pouch_plate_vec = compute_pouch_and_plate_features(roi_bgr, gray, hsv)
 
-    return np.concatenate([hog_vec, hist_vec, geom_vec, topo_vec, canon_hog_vec, pouch_vec])  # 412-D
+    return np.concatenate([hog_vec, hist_vec, geom_vec, topo_vec, canon_hog_vec, pouch_plate_vec])  # 416-D
 
 
 def detect_objects_in_image(
     img_bgr,
     model_bundle,
-    conf_thresh_fd=0.80,
-    conf_thresh_ak=0.72,
-    conf_thresh_cover=0.72,
-    conf_thresh_man=0.80,
+    conf_thresh_fd=0.78,
+    conf_thresh_ak=0.76,
+    conf_thresh_cover=0.68,
+    conf_thresh_man=0.75,
+    conf_thresh_plate=0.64,
     nms_iou=0.34,
-    max_scan_dim=576,
+    max_scan_dim=544,
 ):
     """
-    Ultra-Fast Single-Pass 5-Class ML Inference:
-      - Class 0: Flow Detector
+    Ultra-Fast Single-Pass 6-Class ML Inference + Flow-Detector Front-Plate Verification:
+      - Class 0: Flow Detector (enriched with 'With Plate' / 'No Plate' when front face is visible!)
       - Class 1: Allen Key (With Cover)
       - Class 2: Allen Key (Without Cover)
       - Class 3: Only Cover
       - Class 4: WIKA Manual
+      - Class 5: Front Plate
     """
     h_img, w_img = img_bgr.shape[:2]
     proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim)
@@ -1103,6 +1156,8 @@ def detect_objects_in_image(
     probs = model.predict_proba(X)
 
     raw_dets = []
+    fd_meta = {}
+
     for box, fv, p in zip(valid_boxes, X, probs):
         cid = int(np.argmax(p))
         conf = float(p[cid])
@@ -1110,8 +1165,11 @@ def detect_objects_in_image(
         aspect = w_box / float(max(1, h_box))
 
         red_total = float(fv[315])
+        red_top = float(fv[317])
+        red_bot = float(fv[318])
         skin_total = float(fv[323])
         yellow_total = float(fv[325])
+        paper_total = float(fv[327])
         paper_inner = float(fv[328])
         ink_inner = float(fv[329])
         fg_area_frac = float(fv[346])
@@ -1121,60 +1179,70 @@ def detect_objects_in_image(
         holes = float(fv[355]) * 3.0
         glint_p90 = float(fv[357])
 
-        # 16-D Pouch inspection features (indices 396..411)
-        has_red_zip = float(fv[396])
         zip_span = float(fv[397])
         pouch_yellow = float(fv[398])
         pouch_white = float(fv[399])
         pouch_sticker = float(fv[401])
         card_contrast = float(fv[402])
+        card_dark_bar = float(fv[403])
         bot_rh_excess = float(fv[406])
         max_w_bar = float(fv[407])
         allen_pouch_score = float(fv[411])
+        silver_core = float(fv[412])
 
-        # Architectural vertical strip guard (wall corners, cubicle frames, desk seams)
         is_wall_strip = (h_box > 0.58 * h_img and aspect < 0.30) or (
             (box[0] <= int(0.03 * w_img) or box[2] >= int(0.95 * w_img)) and aspect < 0.32 and h_box > 0.30 * h_img
         )
 
-        # Class 0: Fire Sprinkler Flow Detector
+        # Class 0: Fire Sprinkler Flow Detector (supports front, side, & top packed views!)
         if cid == 0 and conf >= conf_thresh_fd:
-            if red_total >= 0.22 and (0.35 <= aspect <= 2.2):
-                raw_dets.append({
+            if red_total >= 0.16 and (0.35 <= aspect <= 2.3):
+                det_obj = {
                     "class_id": 0,
                     "class_name": CLASS_NAMES[0],
                     "short_label": SHORT_LABELS[0],
                     "confidence": conf,
                     "bbox": box,
+                }
+                raw_dets.append(det_obj)
+                fd_meta[tuple(box)] = (red_total, red_top, red_bot, aspect)
+
+        # Unified Zero-Gap Cover Pouch Decision (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover')
+        elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
+            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_white >= 0.08) or (zip_span >= 0.22 and pouch_sticker >= 0.04)
+            if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.45):
+                is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
+                has_allen_bar = (
+                    (bot_rh_excess >= 0.11 and max_w_bar >= 0.18)
+                    or (max_w_bar >= 0.24)
+                    or (card_contrast >= 0.58 and card_dark_bar >= 0.045)
+                    or (allen_pouch_score >= 0.44)
+                    or (is_edge_clipped and bot_rh_excess >= 0.06 and allen_pouch_score >= 0.27)
+                )
+                if cid == 1 and has_allen_bar and conf >= conf_thresh_ak:
+                    win_cid, win_conf = 1, max(conf, float(p[1]))
+                elif cid == 1 and has_allen_bar:
+                    continue
+                elif cid == 3 and not has_allen_bar:
+                    win_cid, win_conf = 3, max(conf, float(p[3]))
+                elif has_allen_bar and float(p[1]) >= 0.18:
+                    win_cid, win_conf = 1, max(0.75, float(p[1]) + 0.5 * float(p[3]))
+                else:
+                    win_cid, win_conf = 3, max(0.75, float(p[1]) + float(p[3]))
+
+                raw_dets.append({
+                    "class_id": win_cid,
+                    "class_name": CLASS_NAMES[win_cid],
+                    "short_label": SHORT_LABELS[win_cid],
+                    "confidence": min(1.0, win_conf),
+                    "bbox": box,
                 })
 
-        # Class 1: Allen Key (With Cover) — must be a cover pouch WITH metallic Allen key evidence!
-        elif cid == 1 and conf >= conf_thresh_ak and not is_wall_strip:
-            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_white >= 0.08) or (zip_span >= 0.22)
-            has_allen_bar = (bot_rh_excess >= 0.04) or (max_w_bar >= 0.22) or (card_contrast >= 0.55) or (allen_pouch_score >= 0.38)
-            if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.4):
-                if has_allen_bar:
-                    raw_dets.append({
-                        "class_id": 1,
-                        "class_name": CLASS_NAMES[1],
-                        "short_label": SHORT_LABELS[1],
-                        "confidence": conf,
-                        "bbox": box,
-                    })
-                elif float(p[3]) >= 0.15 or (bot_rh_excess < -0.02 and max_w_bar < 0.16 and card_contrast < 0.45):
-                    # Physical check shows pouch is empty -> reclassify cleanly to Class 3 'Only Cover'!
-                    raw_dets.append({
-                        "class_id": 3,
-                        "class_name": CLASS_NAMES[3],
-                        "short_label": SHORT_LABELS[3],
-                        "confidence": max(0.75, conf),
-                        "bbox": box,
-                    })
-
-        # Class 2: Allen Key (Without Cover) — bare L-shaped steel wrench WITHOUT cover pouch!
+        # Class 2: Allen Key (Without Cover) — strictly forbids blank white pouch sticker cards!
         elif cid == 2 and conf >= conf_thresh_ak and not is_wall_strip:
             is_ziptie = (minor_over_major > 0.0 and minor_over_major < 0.105 and glint_p90 < 0.46)
-            has_pouch_around = (pouch_yellow >= 0.08) or (zip_span >= 0.30)
+            is_blank_white_card = (pouch_white >= 0.18 and (card_dark_bar < 0.050 or card_contrast < 0.54))
+            has_pouch_around = (pouch_yellow >= 0.07) or (zip_span >= 0.24) or is_blank_white_card
             high_conf_bare = (conf >= 0.86 and red_total <= 0.18 and not is_ziptie and not has_pouch_around)
             geom_bare = (
                 skin_total <= 0.28
@@ -1195,37 +1263,17 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-        # Class 3: Only Cover — empty ziplock cover pouch (yellow CAUTION or white card) WITHOUT Allen key!
-        elif cid == 3 and conf >= conf_thresh_cover and not is_wall_strip:
-            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_white >= 0.08) or (zip_span >= 0.25 and pouch_sticker >= 0.05)
-            clearly_has_allen = (bot_rh_excess >= 0.11 and max_w_bar >= 0.35) or (card_contrast >= 0.80)
-            if has_cover_cue and red_total <= 0.22 and (0.45 <= aspect <= 2.3):
-                if clearly_has_allen and float(p[1]) >= 0.15:
-                    raw_dets.append({
-                        "class_id": 1,
-                        "class_name": CLASS_NAMES[1],
-                        "short_label": SHORT_LABELS[1],
-                        "confidence": max(0.76, conf),
-                        "bbox": box,
-                    })
-                else:
-                    raw_dets.append({
-                        "class_id": 3,
-                        "class_name": CLASS_NAMES[3],
-                        "short_label": SHORT_LABELS[3],
-                        "confidence": conf,
-                        "bbox": box,
-                    })
-
-        # Class 4: WIKA Manual Booklet
-        elif cid == 4 and conf >= conf_thresh_man:
+        # Class 4: WIKA Manual Booklet (loose on desk OR folded/tucked inside packed shipping bag!)
+        elif cid == 4 and conf >= (conf_thresh_man * 0.68 if paper_total >= 0.45 and ink_inner >= 0.06 else conf_thresh_man):
+            y_lim = 0.36 if conf >= 0.84 else 0.16
+            z_lim = 0.68 if conf >= 0.84 else 0.30
             if (
                 red_total <= 0.15
-                and yellow_total <= 0.12
-                and zip_span <= 0.28
-                and paper_inner >= 0.24
-                and ink_inner >= 0.014
-                and (0.42 <= aspect <= 3.8)
+                and yellow_total <= y_lim
+                and zip_span <= z_lim
+                and (paper_inner >= 0.20 or paper_total >= 0.22)
+                and ink_inner >= 0.013
+                and (0.32 <= aspect <= 3.8)
             ):
                 raw_dets.append({
                     "class_id": 4,
@@ -1235,4 +1283,70 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-    return class_aware_nms(raw_dets, iou_thresh=nms_iou), len(valid_boxes)
+        # Class 5: Metallic Silver Front Plate ('WIKA FSFD 4')
+        elif cid == 5 and conf >= conf_thresh_plate:
+            if silver_core >= 0.35 and red_total <= 0.56 and (1.15 <= aspect <= 3.35):
+                raw_dets.append({
+                    "class_id": 5,
+                    "class_name": CLASS_NAMES[5],
+                    "short_label": SHORT_LABELS[5],
+                    "confidence": conf,
+                    "bbox": box,
+                })
+
+    kept_dets = class_aware_nms(raw_dets, iou_thresh=nms_iou)
+
+    # Filter tiny split red corner fragments (< 5% area of a nearby primary Flow Detector, e.g. behind a U-bolt nut!)
+    raw_fds = sorted([d for d in kept_dets if d["class_id"] == 0], key=lambda d: (d["bbox"][2]-d["bbox"][0])*(d["bbox"][3]-d["bbox"][1]), reverse=True)
+    clean_fds = []
+    for f in raw_fds:
+        fb = f["bbox"]
+        fa = (fb[2] - fb[0]) * (fb[3] - fb[1])
+        is_split_corner = False
+        for big in clean_fds:
+            bb = big["bbox"]
+            ba = (bb[2] - bb[0]) * (bb[3] - bb[1])
+            gap_x = max(0, max(fb[0], bb[0]) - min(fb[2], bb[2]))
+            gap_y = max(0, max(fb[1], bb[1]) - min(fb[3], bb[3]))
+            if fa < 0.06 * ba and gap_x < 0.25 * (bb[2] - bb[0]) and gap_y < 0.25 * (bb[3] - bb[1]):
+                is_split_corner = True
+                break
+        if not is_split_corner:
+            clean_fds.append(f)
+    kept_dets = [d for d in kept_dets if d["class_id"] != 0] + clean_fds
+
+    # Enrich Flow Detector boxes with Front-Plate Verification Status!
+    plates = [d for d in kept_dets if d["class_id"] == 5]
+    valid_plates = []
+    fds = [d for d in kept_dets if d["class_id"] == 0]
+
+    for pl in plates:
+        pb = pl["bbox"]
+        pcx, pcy = 0.5 * (pb[0] + pb[2]), 0.5 * (pb[1] + pb[3])
+        # A valid Front Plate must sit on/inside a detected Flow Detector!
+        if any(f["bbox"][0] - 12 <= pcx <= f["bbox"][2] + 12 and f["bbox"][1] <= pcy <= f["bbox"][3] + 12 for f in fds):
+            valid_plates.append(pl)
+
+    final_out = [d for d in kept_dets if d["class_id"] != 5] + valid_plates
+    for f in fds:
+        fb = f["bbox"]
+        has_plate = any(
+            fb[0] - 12 <= 0.5 * (pl["bbox"][0] + pl["bbox"][2]) <= fb[2] + 12
+            and fb[1] <= 0.5 * (pl["bbox"][1] + pl["bbox"][3]) <= fb[3] + 12
+            for pl in valid_plates
+        )
+        rt, rtop, rbot, asp = fd_meta.get(tuple(fb), (0.5, 0.5, 0.5, 1.0))
+        if has_plate:
+            f["plate_status"] = "with_plate"
+            f["short_label"] = "Flow Detector (With Plate)"
+            f["class_name"] = "Fire Sprinkler Flow Detector (With Plate)"
+        elif rt >= 0.58 and rtop >= 0.55 and rbot >= 0.62 and (0.48 <= asp <= 0.96):
+            # Full front crimson housing visible with bare red lower half -> Front Plate is MISSING!
+            f["plate_status"] = "no_plate"
+            f["short_label"] = "Flow Detector (No Plate)"
+            f["class_name"] = "Fire Sprinkler Flow Detector (No Front Plate)"
+        else:
+            f["plate_status"] = "side_or_packed"
+            f["short_label"] = "Flow Detector"
+
+    return final_out, len(valid_boxes)

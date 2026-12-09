@@ -1,0 +1,262 @@
+{
+  "packed_01_front_plate_closeup.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        121,
+        18,
+        573,
+        650
+      ]
+    },
+    {
+      "class_id": 5,
+      "label": "front_plate",
+      "bbox": [
+        186,
+        424,
+        517,
+        595
+      ]
+    }
+  ],
+  "packed_02_front_plate_far.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        252,
+        314,
+        492,
+        652
+      ]
+    },
+    {
+      "class_id": 5,
+      "label": "front_plate",
+      "bbox": [
+        310,
+        520,
+        472,
+        628
+      ]
+    }
+  ],
+  "packed_03_front_plate_macro.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        38,
+        2,
+        668,
+        760
+      ]
+    },
+    {
+      "class_id": 5,
+      "label": "front_plate",
+      "bbox": [
+        118,
+        438,
+        592,
+        690
+      ]
+    }
+  ],
+  "packed_04_back_paddle_manual_1.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        250,
+        410,
+        540,
+        728
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        172,
+        46,
+        385,
+        285
+      ]
+    }
+  ],
+  "packed_05_back_paddle_manual_2.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        225,
+        560,
+        625,
+        1020
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        172,
+        170,
+        465,
+        455
+      ]
+    }
+  ],
+  "packed_06_back_paddle_manual_3.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        174,
+        510,
+        714,
+        905
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        68,
+        38,
+        295,
+        308
+      ]
+    }
+  ],
+  "packed_07_top_fullkit_closeup.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        134,
+        555,
+        552,
+        895
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        112,
+        118,
+        668,
+        478
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        152,
+        10,
+        738,
+        315
+      ]
+    }
+  ],
+  "packed_08_front_angle_fullkit.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        135,
+        580,
+        592,
+        1020
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        208,
+        238,
+        505,
+        510
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        215,
+        155,
+        482,
+        275
+      ]
+    }
+  ],
+  "packed_09_top_fullkit_medium.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        238,
+        545,
+        540,
+        795
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        228,
+        252,
+        618,
+        495
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        258,
+        170,
+        664,
+        372
+      ]
+    }
+  ],
+  "packed_10_front_upright_fullkit.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        219,
+        645,
+        545,
+        1020
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        250,
+        268,
+        585,
+        515
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        278,
+        212,
+        622,
+        455
+      ]
+    }
+  ]
+}

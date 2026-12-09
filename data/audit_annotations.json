@@ -398,5 +398,67 @@
         570
       ]
     }
+  ],
+  "audit_09_overhead_6items_empty_cover.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        174,
+        214,
+        396,
+        524
+      ]
+    },
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        368,
+        162,
+        422,
+        332
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        432,
+        148,
+        594,
+        336
+      ]
+    },
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        618,
+        152,
+        796,
+        316
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        398,
+        398,
+        608,
+        526
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        624,
+        375,
+        808,
+        526
+      ]
+    }
   ]
 }
