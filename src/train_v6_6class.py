@@ -249,9 +249,6 @@ def main():
         k9[280:455, 185:605],    # loose black zip-tie
         k7[315:525, 195:540],    # inner white sticker card alone (not full pouch, not bare Allen key!)
         a9[170:275, 642:775],    # inner white sticker card of audit_09 upside-down empty cover!
-        a9[385:505, 195:375],    # bare crimson lower front face of Flow Detector WITHOUT Front Plate!
-        p7[560:815, 165:545],    # top gray 'TESTED' conduit end-plate with red circular hole (NOT Front Plate!)
-        p9[575:735, 250:525],    # top gray 'TESTED' conduit end-plate medium view (NOT Front Plate!)
         p4[10:315, 245:565],     # white circular plastic paddle (NOT Manual or Only Cover!)
         p4[340:595, 555:665],    # silver threaded U-bolt leg & nut inside bag (NOT Allen Key!)
     ]

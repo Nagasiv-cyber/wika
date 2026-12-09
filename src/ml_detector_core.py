@@ -148,7 +148,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
     per_class_kept = []
     for cid in TARGET_CLASS_IDS:
         c_cont = 0.44
-        c_iou = 0.26 if cid in (0, 1, 3) else iou_thresh
+        c_iou = 0.18 if cid in (1, 3) else (0.26 if cid == 0 else iou_thresh)
         cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
         kept = []
         for cand in cls_dets:
@@ -227,15 +227,52 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
     H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     A = lab[:, :, 1].astype(np.int16)
     B_lab = lab[:, :, 2].astype(np.int16)
+    b = bgr[:, :, 0].astype(np.int16)
     g = bgr[:, :, 1].astype(np.int16)
     r = bgr[:, :, 2].astype(np.int16)
 
+    # WIKA industrial crimson red always has R >> G AND R >> B (B_lab >= 126),
+    # strictly rejecting purple/magenta walls (H=150..166, R/B < 1.35, B_lab < 124) and human skin (A - B_lab <= 2)!
     if mode == "strict":
-        cond = ((H <= 8) | (H >= 167)) & (S >= 115) & (V >= 45) & ((r - g) >= 38) & (A >= 150) & ((A - B_lab) >= 10)
+        cond = (
+            ((H <= 8) | (H >= 168))
+            & (S >= 105)
+            & (V >= 35)
+            & ((r - g) >= 30)
+            & ((r - b) >= 24)
+            & (r * 100 >= (g + 1) * 155)
+            & (r * 100 >= (b + 1) * 142)
+            & (A >= 146)
+            & ((A - B_lab) >= 9)
+            & (B_lab >= 126)
+        )
     elif mode == "packed_shadow":
-        cond = ((H <= 12) | (H >= 164)) & (S >= 62) & (V >= 18) & ((r - g) >= 15) & (A >= 136)
+        skin_m = compute_skin_mask(bgr)
+        cond = (
+            ((H <= 11) | (H >= 168))
+            & (S >= 50)
+            & (V >= 20)
+            & ((r - g) >= 15)
+            & ((r - b) >= 18)
+            & (r * 100 >= (b + 1) * 122)
+            & (A >= 135)
+            & ((A - B_lab) >= 0)
+            & (B_lab >= 128)
+            & (~skin_m)
+        )
     else:
-        cond = ((H <= 9) | (H >= 165)) & (S >= 85) & (V >= 30) & ((r - g) >= 24) & (r * 100 >= (g + 1) * 138) & (A >= 141) & ((A - B_lab) >= 5)
+        cond = (
+            ((H <= 9) | (H >= 167))
+            & (S >= 88)
+            & (V >= 30)
+            & ((r - g) >= 25)
+            & ((r - b) >= 22)
+            & (r * 100 >= (g + 1) * 142)
+            & (r * 100 >= (b + 1) * 138)
+            & (A >= 142)
+            & ((A - B_lab) >= 7)
+            & (B_lab >= 126)
+        )
     return (cond.astype(np.uint8)) * 255
 
 
@@ -282,7 +319,7 @@ def _propose_red_housings(img_bgr, hsv, lab):
         rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode=mode)
         if np.count_nonzero(rmask) < min_area // 2:
             continue
-        k_bridge_h = max(13, int(h * 0.045))
+        k_bridge_h = max(19, int(h * 0.055))
         ksizes = [(17, 17)] if mode == "packed_shadow" else [(5, 5), (9, k_bridge_h)]
         for ksize in ksizes:
             closed = cv2.morphologyEx(rmask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, ksize))
@@ -292,16 +329,16 @@ def _propose_red_housings(img_bgr, hsv, lab):
                 x, y, bw, bh, area = stats[i]
                 if bw < min_side or bh < min_side or area < min_area:
                     continue
-                if mode == "packed_shadow" and area < min_area * 5:
+                if mode == "packed_shadow" and area < min_area * 2:
                     continue
                 aspect = bw / float(bh)
                 if 0.35 <= aspect <= 2.3:
-                    proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
                     px, py = int(bw * 0.04), int(bh * 0.04)
-                    proposals.append(clip_box([x - px, y, x + bw + px, y + int(bh * 1.15)], w, h))
                     if mode == "packed_shadow":
-                        # Include gray conduit top plate when viewing packed Flow Detector from top/angle
+                        # Include gray conduit top plate first when viewing packed Flow Detector from top/angle
                         proposals.append(clip_box([x - px, y - int(bh * 0.18), x + bw + px, y + bh + py], w, h))
+                    proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
+                    proposals.append(clip_box([x - px, y, x + bw + px, y + int(bh * 1.15)], w, h))
 
                 if mode != "packed_shadow" and bw > 0.62 * w and bh > 0.35 * h:
                     sub_gray = cv2.cvtColor(img_bgr[y:y+bh, x:x+bw], cv2.COLOR_BGR2GRAY)
@@ -331,6 +368,7 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
         return []
     S, V = hsv[:, :, 1], hsv[:, :, 2]
     rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="standard") > 0
+    rmask_pack = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="packed_shadow") > 0
     plate_props = []
 
     checked_housings = deduplicate_boxes(red_proposals, iou_thresh=0.55, max_keep=8)
@@ -341,31 +379,36 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
         sub_s = S[ry1:ry2, rx1:rx2]
         sub_v = V[ry1:ry2, rx1:rx2]
         sub_r = rmask[ry1:ry2, rx1:rx2]
+        sub_rp = rmask_pack[ry1:ry2, rx1:rx2]
         gray_metal = ((sub_s < 66) & (sub_v > 56) & (sub_v < 222) & (~sub_r)).astype(np.uint8) * 255
-        mask_in = np.zeros_like(gray_metal)
-        y_lo, y_hi = int(rh * 0.44), int(rh * 0.91)
-        x_lo, x_hi = int(rw * 0.10), int(rw * 0.94)
-        if y_hi <= y_lo + 10 or x_hi <= x_lo + 16:
-            continue
-        raw_in = np.zeros_like(gray_metal)
-        raw_in[y_lo:y_hi, x_lo:x_hi] = gray_metal[y_lo:y_hi, x_lo:x_hi]
-        for ko, kc in [((5, 5), (11, 15)), ((2, 2), (7, 11)), ((1, 1), (5, 9))]:
-            mask_in = cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones(ko, np.uint8))
-            mask_in = cv2.morphologyEx(mask_in, cv2.MORPH_CLOSE, np.ones(kc, np.uint8))
+        found_for_housing = False
+        for y_f1, y_f2, x_f1, x_f2 in [(0.44, 0.91, 0.10, 0.94), (0.44, 0.94, 0.10, 0.96)]:
+            if found_for_housing:
+                break
+            y_lo, y_hi = int(rh * y_f1), int(rh * y_f2)
+            x_lo, x_hi = int(rw * x_f1), int(rw * x_f2)
+            if y_hi <= y_lo + 10 or x_hi <= x_lo + 16:
+                continue
+            raw_in = np.zeros_like(gray_metal)
+            raw_in[y_lo:y_hi, x_lo:x_hi] = gray_metal[y_lo:y_hi, x_lo:x_hi]
+            for ko, kc in [((5, 5), (11, 15)), ((2, 2), (7, 11)), ((1, 1), (5, 9))]:
+                mask_in = cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones(ko, np.uint8))
+                mask_in = cv2.morphologyEx(mask_in, cv2.MORPH_CLOSE, np.ones(kc, np.uint8))
 
-            nl, _, st, _ = cv2.connectedComponentsWithStats(mask_in)
-            for i in range(1, nl):
-                px, py, pw, ph, area = st[i]
-                if pw < int(rw * 0.32) or ph < int(rh * 0.11) or area < int(0.040 * rw * rh):
-                    continue
-                asp = pw / float(max(1, ph))
-                if not (1.18 <= asp <= 3.35):
-                    continue
-                ay1 = max(0, py - int(ph * 1.15))
-                red_above = float(sub_r[ay1:max(ay1 + 3, py), px:px + pw].mean())
-                red_inside = float(sub_r[py:py + ph, px:px + pw].mean())
-                if red_above >= 0.26 and red_inside <= 0.10:
-                    plate_props.append(clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h))
+                nl, _, st, _ = cv2.connectedComponentsWithStats(mask_in)
+                for i in range(1, nl):
+                    px, py, pw, ph, area = st[i]
+                    if pw < int(rw * 0.30) or ph < int(rh * 0.11) or area < int(0.038 * rw * rh):
+                        continue
+                    asp = pw / float(max(1, ph))
+                    if not (1.15 <= asp <= 3.35):
+                        continue
+                    ay1 = max(0, py - int(ph * 1.15))
+                    red_above = float(sub_rp[ay1:max(ay1 + 3, py), px:px + pw].mean())
+                    red_inside = float(sub_r[py:py + ph, px:px + pw].mean())
+                    if red_above >= 0.22 and red_inside <= 0.12:
+                        plate_props.append(clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h))
+                        found_for_housing = True
     return plate_props
 
 
@@ -700,7 +743,7 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544):
         props.extend(_propose_multiscale_windows(scan_img))
 
     dedup_thr = 0.85 if include_grid else 0.73
-    max_k = 165 if include_grid else 96
+    max_k = 165 if include_grid else 132
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -1016,7 +1059,7 @@ def extract_roi_features(roi_bgr):
         v_hist / (v_hist.sum() + 1e-6),
     ]).astype(np.float32)
 
-    red_std = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="packed_shadow") > 0).astype(np.float32)
+    red_std = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="standard") > 0).astype(np.float32)
     red_strict = (compute_industrial_red_mask(patch, hsv=hsv, lab=lab, mode="strict") > 0).astype(np.float32)
     skin_m = compute_skin_mask(patch).astype(np.float32)
     yellow_m = (compute_yellow_sticker_mask(hsv, bgr=patch, soft=True) > 0).astype(np.float32)
@@ -1165,6 +1208,7 @@ def detect_objects_in_image(
         aspect = w_box / float(max(1, h_box))
 
         red_total = float(fv[315])
+        red_strict_total = float(fv[316])
         red_top = float(fv[317])
         red_bot = float(fv[318])
         skin_total = float(fv[323])
@@ -1194,9 +1238,18 @@ def detect_objects_in_image(
             (box[0] <= int(0.03 * w_img) or box[2] >= int(0.95 * w_img)) and aspect < 0.32 and h_box > 0.30 * h_img
         )
 
-        # Class 0: Fire Sprinkler Flow Detector (supports front, side, & top packed views!)
+        # Class 0: Fire Sprinkler Flow Detector — requires true industrial crimson & non-skin, non-purple surface!
         if cid == 0 and conf >= conf_thresh_fd:
-            if red_total >= 0.16 and (0.35 <= aspect <= 2.3):
+            roi_48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
+            hsv_48 = cv2.cvtColor(roi_48, cv2.COLOR_BGR2HSV)
+            purple_frac = float(((hsv_48[:, :, 0] >= 132) & (hsv_48[:, :, 0] <= 166) & (hsv_48[:, :, 1] >= 35)).mean())
+            if (
+                (red_total >= 0.14 or red_strict_total >= 0.05)
+                and red_strict_total >= 0.045
+                and (skin_total <= 0.16 or red_strict_total >= 0.085)
+                and purple_frac <= 0.18
+                and (0.35 <= aspect <= 2.3)
+            ):
                 det_obj = {
                     "class_id": 0,
                     "class_name": CLASS_NAMES[0],
@@ -1209,7 +1262,7 @@ def detect_objects_in_image(
 
         # Unified Zero-Gap Cover Pouch Decision (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover')
         elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
-            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_white >= 0.08) or (zip_span >= 0.22 and pouch_sticker >= 0.04)
+            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_sticker >= 0.075)
             if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.45):
                 is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
                 has_allen_bar = (
