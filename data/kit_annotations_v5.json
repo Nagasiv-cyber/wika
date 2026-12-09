@@ -1,0 +1,171 @@
+{
+  "kit_01_allen_in_cover_white_diag.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        113,
+        349,
+        596,
+        811
+      ]
+    }
+  ],
+  "kit_02_allen_in_cover_white_bot.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        138,
+        370,
+        621,
+        832
+      ]
+    }
+  ],
+  "kit_03_allen_behind_yellow_cover.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        132,
+        326,
+        625,
+        797
+      ]
+    }
+  ],
+  "kit_04_allen_in_cover_no_tie.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        135,
+        95,
+        628,
+        566
+      ]
+    }
+  ],
+  "kit_05_allen_in_yellow_cover_tie.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        119,
+        406,
+        632,
+        862
+      ]
+    }
+  ],
+  "kit_06_allen_in_yellow_cover.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        135,
+        103,
+        655,
+        589
+      ]
+    }
+  ],
+  "kit_07_empty_cover_white_NEG.jpg": [
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        135,
+        182,
+        602,
+        628
+      ]
+    }
+  ],
+  "kit_08_empty_cover_yellow_NEG.jpg": [
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        175,
+        140,
+        633,
+        578
+      ]
+    }
+  ],
+  "kit_09_only_black_ziptie_NEG.jpg": [],
+  "kit_10_bare_allen_key_right.jpg": [
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        155,
+        372,
+        595,
+        512
+      ]
+    }
+  ],
+  "kit_11_bare_allen_key_left.jpg": [
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        168,
+        382,
+        618,
+        488
+      ]
+    }
+  ],
+  "kit_12_manual_contents_closeup.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        22,
+        10,
+        735,
+        865
+      ]
+    }
+  ],
+  "kit_13_manual_contents_medium.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        132,
+        72,
+        615,
+        735
+      ]
+    }
+  ],
+  "kit_14_manual_contents_far.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        262,
+        232,
+        540,
+        625
+      ]
+    }
+  ],
+  "kit_15_manual_front_cover.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        182,
+        132,
+        602,
+        775
+      ]
+    }
+  ]
+}

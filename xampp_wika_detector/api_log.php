@@ -1,15 +1,20 @@
 <?php
 /**
- * XAMPP REST Endpoint (api_log.php)
- * - POST: Logs newly detected Flow Detectors / Allen Keys into XAMPP MySQL
- * - GET:  Returns summary counts & latest 20 detections from XAMPP MySQL
+ * XAMPP REST Endpoint (api_log.php) — v5 5-Class Industrial Kit & Cover-State Logger
+ * - POST: Logs newly detected objects (0..4) into XAMPP MySQL (`wika_ml_db.detection_logs`)
+ * - GET:  Returns summary counts for all 5 classes & latest 25 detections from XAMPP MySQL
  */
 header("Content-Type: application/json");
 require_once __DIR__ . "/db_config.php";
 
 list($db, $err) = get_db_connection();
 if ($err !== null) {
-    echo json_encode(["mysql_ok" => false, "error" => $err, "logs" => [], "counts" => ["fd" => 0, "ak" => 0]]);
+    echo json_encode([
+        "mysql_ok" => false,
+        "error" => $err,
+        "logs" => [],
+        "counts" => ["fd" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0]
+    ]);
     exit;
 }
 
@@ -36,20 +41,30 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     exit;
 }
 
-// GET summary & recent logs (3 classes: 0=Flow Detector, 1=Allen Key, 2=WIKA Manual)
-$counts = ["fd" => 0, "ak" => 0, "mn" => 0];
-$res_c = $db->query("SELECT class_id, COUNT(*) AS cnt FROM detection_logs GROUP BY class_id");
+// GET summary & recent logs across all 5 classes (with backward-compatible matching by object_name too)
+$counts = ["fd" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0];
+$res_c = $db->query("SELECT object_name, class_id, COUNT(*) AS cnt FROM detection_logs GROUP BY object_name, class_id");
 if ($res_c) {
     while ($row = $res_c->fetch_assoc()) {
         $cid = intval($row["class_id"]);
-        if ($cid === 0) $counts["fd"] = intval($row["cnt"]);
-        if ($cid === 1) $counts["ak"] = intval($row["cnt"]);
-        if ($cid === 2) $counts["mn"] = intval($row["cnt"]);
+        $nm = $row["object_name"];
+        $cnt = intval($row["cnt"]);
+        if ($nm === "Fire Sprinkler Flow Detector" || ($cid === 0 && strpos($nm, "Flow") !== false)) {
+            $counts["fd"] += $cnt;
+        } elseif ($nm === "Allen Key (With Cover)") {
+            $counts["ak_cov"] += $cnt;
+        } elseif ($nm === "Allen Key (Without Cover)" || $nm === "Allen Key") {
+            $counts["ak_bare"] += $cnt;
+        } elseif ($nm === "Only Cover") {
+            $counts["only_cov"] += $cnt;
+        } elseif ($nm === "WIKA Manual" || $cid === 4) {
+            $counts["mn"] += $cnt;
+        }
     }
 }
 
 $logs = [];
-$res_l = $db->query("SELECT id, detected_at, source_mode, object_name, class_id, confidence, bbox_xyxy FROM detection_logs ORDER BY id DESC LIMIT 20");
+$res_l = $db->query("SELECT id, detected_at, source_mode, object_name, class_id, confidence, bbox_xyxy FROM detection_logs ORDER BY id DESC LIMIT 25");
 if ($res_l) {
     while ($row = $res_l->fetch_assoc()) {
         $logs[] = $row;

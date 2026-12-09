@@ -1,8 +1,7 @@
 <?php
 /**
- * XAMPP Apache + MySQL Dashboard for WIKA Flow Detector & Allen Key ML System
- * Place folder in: C:\xampp\htdocs\wika-detector\
- * Access via:      http://localhost/wika-detector/
+ * XAMPP Apache + MySQL Dashboard for WIKA 5-Class ML Inspection System (v5)
+ * Access via: http://localhost:8080/xampp_wika_detector/
  */
 ?>
 <!DOCTYPE html>
@@ -10,40 +9,44 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WIKA ML Inspection Portal — XAMPP Apache + MySQL</title>
+<title>WIKA 5-Class ML Inspection Portal — XAMPP Apache + MySQL</title>
 <style>
   :root {
     --bg: #0f172a; --card: #1e293b; --border: #334155;
-    --text: #f8fafc; --muted: #94a3b8; --green: #22c55e; --amber: #f59e0b; --blue: #3b82f6; --red: #ef4444;
+    --text: #f8fafc; --muted: #94a3b8;
+    --green: #22c55e; --amber: #f59e0b; --rose: #f43f5e; --purple: #a855f7; --cyan: #38bdf8;
+    --blue: #3b82f6; --red: #ef4444;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
-  .topbar { max-width: 1320px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-  h1 { margin: 0; font-size: 1.4rem; }
+  .topbar { max-width: 1360px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  h1 { margin: 0; font-size: 1.36rem; }
   .pills { display: flex; gap: 10px; flex-wrap: wrap; }
   .pill { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: #334155; }
   .pill.ok { background: #15803d; }
   .pill.err { background: #b91c1c; }
-  .layout { max-width: 1320px; margin: 0 auto; display: grid; grid-template-columns: 340px 1fr; gap: 18px; }
-  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .layout { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 360px 1fr; gap: 18px; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
   h2 { margin-top: 0; font-size: 1.04rem; }
   button { background: var(--blue); color: white; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; width: 100%; margin-bottom: 8px; }
   button.cam-active { background: var(--red); }
   button.secondary { background: #334155; }
-  .dropzone { border: 2px dashed #475569; border-radius: 10px; padding: 20px 12px; text-align: center; cursor: pointer; margin-bottom: 12px; }
-  label { display: block; font-size: 0.83rem; color: var(--muted); margin: 10px 0 4px; }
+  .dropzone { border: 2px dashed #475569; border-radius: 10px; padding: 18px 12px; text-align: center; cursor: pointer; margin-bottom: 12px; }
+  label { display: block; font-size: 0.82rem; color: var(--muted); margin: 9px 0 3px; }
   input[type=range] { width: 100%; }
-  .kpis { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 14px; }
-  .kpi { background: #0f172a; border-radius: 10px; padding: 10px 6px; text-align: center; border-bottom: 3px solid var(--green); }
-  .kpi.ak { border-bottom-color: var(--amber); }
-  .kpi.mn { border-bottom-color: #38bdf8; }
-  .kpi .num { font-size: 1.6rem; font-weight: 700; }
+  .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 14px; }
+  .kpi { background: #0f172a; border-radius: 10px; padding: 9px 6px; text-align: center; border-bottom: 3px solid var(--green); }
+  .kpi.akc { border-bottom-color: var(--amber); }
+  .kpi.akb { border-bottom-color: var(--rose); }
+  .kpi.oc  { border-bottom-color: var(--purple); }
+  .kpi.mn  { border-bottom-color: var(--cyan); grid-column: span 2; }
+  .kpi .num { font-size: 1.45rem; font-weight: 700; }
   .viewer { background: #090d16; border-radius: 10px; min-height: 430px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .stage { position: relative; display: inline-block; max-width: 100%; }
   #webcamVideo, #resultImg { max-width: 100%; max-height: 540px; display: none; border-radius: 8px; }
   #overlayCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
-  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.84rem; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); }
   a { color: #60a5fa; text-decoration: none; }
@@ -52,8 +55,14 @@
 <body>
 <div class="topbar">
   <div>
-    <h1>WIKA Fire Sprinkler Flow Detector & Allen Key — XAMPP Portal</h1>
-    <div style="font-size:0.84rem;color:#94a3b8">Runs on your existing XAMPP Apache Port (e.g. :8080) + MySQL (:3306) alongside your other websites</div>
+    <h1>WIKA 5-Class ML Inspection Portal (v5) — XAMPP Apache + MySQL</h1>
+    <div style="font-size:0.83rem;color:#94a3b8">
+      Detects: <b style="color:#4ade80">Flow Detector</b> &bull;
+      <b style="color:#fbbf24">Allen Key (With Cover)</b> &bull;
+      <b style="color:#fb7185">Allen Key (Without Cover)</b> &bull;
+      <b style="color:#c084fc">Only Cover</b> &bull;
+      <b style="color:#38bdf8">Manual</b>
+    </div>
   </div>
   <div class="pills">
     <span id="mlPill" class="pill" style="cursor:pointer" onclick="autoStartML()" title="Click to auto-start Python ML service">Python ML (:8098): Checking...</span>
@@ -69,21 +78,23 @@
     <button id="camBtn" onclick="toggleWebcam()">Start 60 FPS Live Webcam</button>
     <div class="dropzone" onclick="document.getElementById('fileInput').click()">
       <strong>Upload / Drop Photo</strong><br>
-      <span style="font-size:0.78rem;color:#94a3b8">Auto-logs detections to XAMPP MySQL</span>
+      <span style="font-size:0.78rem;color:#94a3b8">Auto-logs all 5 classes to XAMPP MySQL</span>
       <input type="file" id="fileInput" accept="image/*" style="display:none">
     </div>
 
     <label>Flow Detector Threshold: <span id="fdVal">78%</span></label>
     <input type="range" id="fdConf" min="40" max="98" value="78" oninput="document.getElementById('fdVal').innerText=this.value+'%'">
-    <label>Allen Key Threshold: <span id="akVal">72%</span></label>
-    <input type="range" id="akConf" min="40" max="98" value="72" oninput="document.getElementById('akVal').innerText=this.value+'%'">
+    <label>Allen Key &amp; Cover Threshold: <span id="akVal">70%</span></label>
+    <input type="range" id="akConf" min="40" max="98" value="70" oninput="document.getElementById('akVal').innerText=this.value+'%'">
     <label>WIKA Manual Threshold: <span id="mnVal">75%</span></label>
     <input type="range" id="mnConf" min="40" max="98" value="75" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
 
     <div class="kpis">
-      <div class="kpi"><div class="num" id="fdCount">0</div><div style="font-size:0.74rem;color:#94a3b8">Flow Detectors</div></div>
-      <div class="kpi ak"><div class="num" id="akCount">0</div><div style="font-size:0.74rem;color:#94a3b8">Allen Keys</div></div>
-      <div class="kpi mn"><div class="num" id="mnCount">0</div><div style="font-size:0.74rem;color:#94a3b8">Manuals</div></div>
+      <div class="kpi"><div class="num" id="fdCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Flow Detector</div></div>
+      <div class="kpi akc"><div class="num" id="akCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (With Cover)</div></div>
+      <div class="kpi akb"><div class="num" id="akBareCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (Without Cover)</div></div>
+      <div class="kpi oc"><div class="num" id="onlyCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Only Cover (Empty)</div></div>
+      <div class="kpi mn"><div class="num" id="mnCount">0</div><div style="font-size:0.73rem;color:#94a3b8">WIKA Manual</div></div>
     </div>
     <div id="perfStats" style="font-size:0.83rem;color:#94a3b8;margin-top:12px">Ready.</div>
   </div>
@@ -115,6 +126,10 @@
 const ML_API = 'http://127.0.0.1:8098';
 let camStream = null, camActive = false, lastSqlLogTs = 0;
 const sendCanvas = document.createElement('canvas');
+
+const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: '#38bdf8'};
+const BG_COLS     = {0: '#15803d', 1: '#b45309', 2: '#be123c', 3: '#7e22ce', 4: '#0369a1'};
+const TEXT_COLS   = {0: '#4ade80', 1: '#fbbf24', 2: '#fb7185', 3: '#c084fc', 4: '#38bdf8'};
 
 let autoStartAttempted = false;
 async function autoStartML() {
@@ -150,17 +165,18 @@ async function checkStatusAndLoadLogs() {
     if (d.mysql_ok) {
       p.textContent = 'XAMPP MySQL (:3306): Connected';
       p.className = 'pill ok';
-      document.getElementById('fdCount').textContent = d.counts.fd;
-      document.getElementById('akCount').textContent = d.counts.ak;
+      document.getElementById('fdCount').textContent = d.counts.fd || 0;
+      document.getElementById('akCovCount').textContent = d.counts.ak_cov || 0;
+      document.getElementById('akBareCount').textContent = d.counts.ak_bare || 0;
+      document.getElementById('onlyCovCount').textContent = d.counts.only_cov || 0;
       document.getElementById('mnCount').textContent = d.counts.mn || 0;
       const tb = document.getElementById('sqlRows');
       if (d.logs.length === 0) {
         tb.innerHTML = '<tr><td colspan="6" style="color:#64748b">No detections logged yet.</td></tr>';
       } else {
-        const colMap = {0: '#4ade80', 1: '#fbbf24', 2: '#38bdf8'};
         tb.innerHTML = d.logs.map(row =>
           `<tr><td>#${row.id}</td><td>${row.detected_at}</td><td>${row.source_mode}</td>` +
-          `<td style="font-weight:600;color:${colMap[row.class_id]||'#fff'}">${row.object_name}</td>` +
+          `<td style="font-weight:600;color:${TEXT_COLS[row.class_id]||'#fff'}">${row.object_name}</td>` +
           `<td>${(row.confidence*100).toFixed(1)}%</td><td><code>${row.bbox_xyxy}</code></td></tr>`
         ).join('');
       }
@@ -193,27 +209,25 @@ function drawOverlay(videoEl, detections, ms) {
   if (c.width !== vw || c.height !== vh) { c.width = vw; c.height = vh; }
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
-  ctx.fillStyle = 'rgba(15,23,42,0.82)';
-  ctx.fillRect(10, 10, 320, 34);
+  ctx.fillStyle = 'rgba(15,23,42,0.84)';
+  ctx.fillRect(10, 10, 345, 34);
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 14px Segoe UI, sans-serif';
-  ctx.fillText(`XAMPP Live | ML: ${ms} ms | Targets: ${detections.length}`, 20, 32);
+  ctx.fillText(`XAMPP v5 Live | ML: ${ms} ms | Targets: ${detections.length}`, 18, 32);
 
-  const strokeCols = {0: '#22c55e', 1: '#f59e0b', 2: '#38bdf8'};
-  const bgCols = {0: '#15803d', 1: '#b45309', 2: '#0369a1'};
   detections.forEach(d => {
     const [x1, y1, x2, y2] = d.bbox;
-    ctx.strokeStyle = strokeCols[d.class_id] || '#22c55e';
+    ctx.strokeStyle = STROKE_COLS[d.class_id] || '#22c55e';
     ctx.lineWidth = 4;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
     const lbl = `${d.short_label}: ${(d.confidence*100).toFixed(1)}%`;
-    ctx.font = 'bold 15px Segoe UI, sans-serif';
+    ctx.font = 'bold 14px Segoe UI, sans-serif';
     const tw = ctx.measureText(lbl).width;
-    const ty = Math.max(0, y1 - 28);
-    ctx.fillStyle = bgCols[d.class_id] || '#15803d';
-    ctx.fillRect(x1, ty, tw + 16, 26);
+    const ty = Math.max(0, y1 - 27);
+    ctx.fillStyle = BG_COLS[d.class_id] || '#15803d';
+    ctx.fillRect(x1, ty, tw + 16, 25);
     ctx.fillStyle = '#fff';
-    ctx.fillText(lbl, x1 + 8, ty + 18);
+    ctx.fillText(lbl, x1 + 8, ty + 17);
   });
 }
 
@@ -247,15 +261,17 @@ async function toggleWebcam() {
       sendCanvas.width = Math.round(video.videoWidth * sc);
       sendCanvas.height = Math.round(video.videoHeight * sc);
       sendCanvas.getContext('2d').drawImage(video, 0, 0, sendCanvas.width, sendCanvas.height);
-      const b64 = sendCanvas.toDataURL('image/jpeg', 0.70).split(',')[1];
+      const b64 = sendCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
       try {
+        const akThr = document.getElementById('akConf').value / 100.0;
         const res = await fetch(ML_API + '/api/detect_boxes', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             image_b64: b64, orig_w: video.videoWidth, orig_h: video.videoHeight,
             conf_fd: document.getElementById('fdConf').value / 100.0,
-            conf_ak: document.getElementById('akConf').value / 100.0,
+            conf_ak: akThr,
+            conf_cover: akThr,
             conf_man: document.getElementById('mnConf').value / 100.0,
             auto_record: true
           })
@@ -263,7 +279,7 @@ async function toggleWebcam() {
         const out = await res.json();
         if (camActive) {
           drawOverlay(video, out.detections || [], out.inference_ms);
-          document.getElementById('perfStats').textContent = `ML Latency: ${out.inference_ms} ms`;
+          document.getElementById('perfStats').textContent = `ML Latency: ${out.inference_ms} ms | Targets: ${(out.detections||[]).length}`;
           logToMySQL('live_webcam', out.detections);
         }
       } catch (e) {}
@@ -280,13 +296,16 @@ document.getElementById('fileInput').addEventListener('change', e => {
   r.onload = async ev => {
     if (camActive) toggleWebcam();
     const b64 = ev.target.result.split(',')[1];
+    const akThr = document.getElementById('akConf').value / 100.0;
     const res = await fetch(ML_API + '/api/detect', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         image_b64: b64, source: f.name,
         conf_fd: document.getElementById('fdConf').value / 100.0,
-        conf_ak: document.getElementById('akConf').value / 100.0
+        conf_ak: akThr,
+        conf_cover: akThr,
+        conf_man: document.getElementById('mnConf').value / 100.0
       })
     });
     const out = await res.json();

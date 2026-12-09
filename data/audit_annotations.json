@@ -1,13 +1,402 @@
 {
   "audit_01_manual_and_allen.jpg": [
-    {"class_id": 1, "label": "allen_key", "bbox": [452, 2, 652, 332]},
-    {"class_id": 2, "label": "manual", "bbox": [280, 388, 885, 563]}
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        225,
+        2,
+        715,
+        348
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        280,
+        388,
+        885,
+        563
+      ]
+    }
   ],
   "audit_02_full_table_5items.jpg": [
-    {"class_id": 0, "label": "flow_detector", "bbox": [172, 134, 396, 444]},
-    {"class_id": 2, "label": "manual", "bbox": [462, 62, 608, 245]},
-    {"class_id": 1, "label": "allen_key", "bbox": [652, 98, 698, 276]},
-    {"class_id": 1, "label": "allen_key", "bbox": [420, 434, 616, 512]},
-    {"class_id": 1, "label": "allen_key", "bbox": [642, 422, 818, 505]}
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        172,
+        134,
+        396,
+        444
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        462,
+        62,
+        608,
+        245
+      ]
+    },
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        652,
+        98,
+        698,
+        276
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        408,
+        342,
+        624,
+        524
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        636,
+        342,
+        825,
+        514
+      ]
+    }
+  ],
+  "vid_01_overhead_5items_yellow.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        610,
+        112,
+        672,
+        315
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        295,
+        355,
+        553,
+        598
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        588,
+        362,
+        822,
+        588
+      ]
+    }
+  ],
+  "vid_02_overhead_4items_yellow.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        298,
+        350,
+        558,
+        595
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        592,
+        326,
+        825,
+        552
+      ]
+    }
+  ],
+  "vid_03_overhead_5items_mixed.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        590,
+        104,
+        652,
+        302
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        295,
+        345,
+        553,
+        588
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        592,
+        326,
+        825,
+        552
+      ]
+    }
+  ],
+  "vid_04_overhead_4items_white.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        295,
+        317,
+        550,
+        558
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        575,
+        279,
+        808,
+        504
+      ]
+    }
+  ],
+  "vid_05_overhead_4items_white_b.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        295,
+        317,
+        550,
+        558
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        575,
+        279,
+        808,
+        504
+      ]
+    }
+  ],
+  "vid_06_front_assembly_with_cover.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        452,
+        475,
+        625,
+        636
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        928,
+        492,
+        1130,
+        636
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        434,
+        198,
+        656,
+        396
+      ]
+    }
+  ],
+  "vid_07_front_assembly_no_cover.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        620,
+        527,
+        788,
+        641
+      ]
+    }
+  ],
+  "vid_08_overhead_only_covers_both.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        45,
+        96,
+        297,
+        469
+      ]
+    },
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        332,
+        82,
+        532,
+        293
+      ]
+    },
+    {
+      "class_id": 2,
+      "label": "allen_key_without_cover",
+      "bbox": [
+        610,
+        112,
+        672,
+        315
+      ]
+    },
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        315,
+        360,
+        532,
+        572
+      ]
+    },
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        602,
+        358,
+        815,
+        570
+      ]
+    }
   ]
 }

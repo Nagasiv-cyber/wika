@@ -1,13 +1,15 @@
 """
-Ultra-Fast 3-Class Real-Time ML Web App & Item Recorder (v4): local_web_tester.py
+Ultra-Fast 5-Class Real-Time ML Web App & Item Recorder (v5): local_web_tester.py
 =================================================================================
-Detects & Records 3 Target Classes at High Speed (~25-50 ms backend inference + 60 FPS video):
-  - Class 0: Fire Sprinkler Flow Detector (Green)
-  - Class 1: Allen Key — bare or inside cover bag, rejecting empty covers & zip-ties (Amber)
-  - Class 2: WIKA Manual — front cover or back Contents booklet (Cyan-Blue)
+Detects & Records 5 Target Classes at High Speed (60 FPS video + <250 ms multi-item boxing):
+  - Class 0: Fire Sprinkler Flow Detector (Green #22c55e)
+  - Class 1: Allen Key (With Cover) — yellow CAUTION side OR white sticker side up (Amber #f59e0b)
+  - Class 2: Allen Key (Without Cover) — bare metallic L-shaped Allen key (Rose-Pink #f43f5e)
+  - Class 3: Only Cover — empty ziplock cover pouch without Allen key (Purple #a855f7)
+  - Class 4: WIKA Manual — front cover or back Contents booklet (Sky-Blue #38bdf8)
 
 Includes Persistent SQLite Item Recording Database (`outputs/recorded_items.db`),
-3-Item Kit Verification Checklist, Live Inventory Counters, and 1-Click CSV Export
+5-Class Inventory Counters, Kit Verification Checklist, and 1-Click CSV Export
 (works seamlessly on Render Cloud, mobile phones/tablets, and local Windows/XAMPP!).
 """
 
@@ -36,9 +38,11 @@ sys.path.insert(0, os.path.join(SCRIPT_DIR, "src"))
 from ml_detector_core import detect_objects_in_image, compute_iou, CLASS_NAMES, SHORT_LABELS
 
 MODEL_PATH = os.path.join(SCRIPT_DIR, "models", "wika_ml_detector.joblib")
-FEATURES_NPZ_PATH = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v4.npz")
+FEATURES_NPZ_V5 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v5.npz")
+FEATURES_NPZ_V4 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v4.npz")
 RAW_DIR = os.path.join(SCRIPT_DIR, "data", "raw_images")
 KIT_DIR = os.path.join(SCRIPT_DIR, "data", "kit_images")
+AUDIT_DIR = os.path.join(SCRIPT_DIR, "data", "audit_screenshots")
 SYNTH_DIR = os.path.join(SCRIPT_DIR, "data", "synthetic_multi_object")
 CALIB_DIR = os.path.join(SCRIPT_DIR, "data", "calibration_queue")
 OUT_DIR = os.path.join(SCRIPT_DIR, "outputs")
@@ -100,9 +104,21 @@ def query_records_summary(limit=30):
     with DB_LOCK:
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
-        counts = {0: 0, 1: 0, 2: 0}
-        for row in conn.execute("SELECT class_id, COUNT(*) AS cnt FROM recorded_items GROUP BY class_id"):
-            counts[int(row["class_id"])] = int(row["cnt"])
+        counts = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
+        for row in conn.execute("SELECT class_id, item_name, COUNT(*) AS cnt FROM recorded_items GROUP BY class_id, item_name"):
+            cid = int(row["class_id"])
+            nm = str(row["item_name"])
+            cnt = int(row["cnt"])
+            if nm == "Fire Sprinkler Flow Detector" or cid == 0:
+                counts[0] += cnt
+            elif nm == "Allen Key (With Cover)":
+                counts[1] += cnt
+            elif nm in ("Allen Key (Without Cover)", "Allen Key"):
+                counts[2] += cnt
+            elif nm == "Only Cover":
+                counts[3] += cnt
+            elif nm == "WIKA Manual" or cid == 4:
+                counts[4] += cnt
         items = [
             dict(r)
             for r in conn.execute(
@@ -113,9 +129,11 @@ def query_records_summary(limit=30):
         conn.close()
     return {
         "counts": {
-            "flow_detector": counts.get(0, 0),
-            "allen_key": counts.get(1, 0),
-            "manual": counts.get(2, 0),
+            "flow_detector": counts[0],
+            "allen_with_cover": counts[1],
+            "allen_without_cover": counts[2],
+            "only_cover": counts[3],
+            "manual": counts[4],
             "total": sum(counts.values()),
         },
         "records": items,
@@ -148,22 +166,24 @@ def load_or_rebuild_cloud_model():
     if os.path.exists(MODEL_PATH):
         try:
             bundle = joblib.load(MODEL_PATH)
-            if bundle.get("feature_dim") == 396:
+            if bundle.get("feature_dim") == 412:
                 mdl = bundle.get("fast_model", bundle["best_model"])
-                _ = mdl.predict_proba(np.zeros((1, 396), dtype=np.float32))
-                print(f"Loaded v4 Ultra-Fast 3-Class ML model ({bundle.get('version')}) from {MODEL_PATH}")
+                _ = mdl.predict_proba(np.zeros((1, 412), dtype=np.float32))
+                ver = bundle.get("calibration_version") or bundle.get("version") or "v5.0-5class"
+                print(f"Loaded v5 Ultra-Fast 5-Class ML model ({ver}) from {MODEL_PATH}")
                 return bundle
         except Exception as exc:
-            print(f"[Cloud ABI Notice] Rebuilding v4 3-class model natively ({exc})...")
+            print(f"[Cloud ABI Notice] Rebuilding v5 5-class model natively ({exc})...")
 
-    if not os.path.exists(FEATURES_NPZ_PATH):
-        raise RuntimeError(f"Model features not found at {FEATURES_NPZ_PATH}!")
+    npz_path = FEATURES_NPZ_V5 if os.path.exists(FEATURES_NPZ_V5) else FEATURES_NPZ_V4
+    if not os.path.exists(npz_path):
+        raise RuntimeError(f"Model features not found at {npz_path}!")
 
     from sklearn.ensemble import HistGradientBoostingClassifier
-    arr = np.load(FEATURES_NPZ_PATH)
+    arr = np.load(npz_path)
     X, y = arr["X"], arr["y"]
     hgb = HistGradientBoostingClassifier(
-        max_leaf_nodes=35, max_iter=210, learning_rate=0.08, l2_regularization=1.2, class_weight="balanced", random_state=42
+        max_iter=360, learning_rate=0.065, max_depth=10, min_samples_leaf=8, l2_regularization=1.2, random_state=42
     )
     hgb.fit(X, y)
     bundle = {
@@ -171,32 +191,34 @@ def load_or_rebuild_cloud_model():
         "best_model": hgb,
         "class_names": CLASS_NAMES,
         "short_labels": SHORT_LABELS,
-        "feature_dim": 396,
-        "version": "4.0-cloud-native-3class",
+        "feature_dim": int(X.shape[1]),
+        "calibration_version": "5.0-cloud-native-5class",
     }
     try:
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
         joblib.dump(bundle, MODEL_PATH)
     except Exception:
         pass
-    print("Cloud-native v4 3-class ML model built and ready!")
+    print("Cloud-native v5 5-class ML model built and ready!")
     return bundle
 
 
 MODEL_BUNDLE = load_or_rebuild_cloud_model()
 PREV_WEBCAM_DETS = []
-LAST_AUTO_RECORD_BY_CLASS = {0: 0.0, 1: 0.0, 2: 0.0}
+LAST_AUTO_RECORD_BY_CLASS = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0}
 
 
-def annotate_frame_v4(frame, detections):
+def annotate_frame_v5(frame, detections):
     vis = frame.copy()
     h, w = vis.shape[:2]
     thick = max(3, int(round(min(h, w) / 200.0)))
-    fscale = max(0.58, min(h, w) / 1080.0)
+    fscale = max(0.54, min(h, w) / 1120.0)
     palette = {
-        0: ((40, 215, 50), (25, 145, 30)),    # Green: Flow Detector
-        1: ((0, 165, 255), (0, 115, 210)),    # Amber: Allen Key
-        2: ((245, 185, 35), (185, 110, 15)),  # Cyan-Blue: Manual
+        0: ((50, 215, 40), (25, 145, 30)),     # Green: Flow Detector
+        1: ((0, 165, 255), (0, 115, 210)),     # Amber: Allen Key (With Cover)
+        2: ((94, 63, 244), (65, 35, 195)),     # Rose-Pink: Allen Key (Without Cover)
+        3: ((247, 85, 168), (180, 45, 120)),   # Purple: Only Cover
+        4: ((248, 189, 56), (185, 115, 18)),   # Sky-Blue: Manual
     }
     for det in detections:
         x1, y1, x2, y2 = det["bbox"]
@@ -215,20 +237,21 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WIKA 3-Class ML Kit Inspector & Item Recorder (v4)</title>
+<title>WIKA 5-Class ML Kit Inspector & Item Recorder (v5)</title>
 <style>
   :root {
     --bg: #0b1120; --card: #172033; --border: #2b3954;
     --text: #f8fafc; --muted: #94a3b8;
-    --green: #22c55e; --amber: #f59e0b; --cyan: #38bdf8; --blue: #3b82f6; --red: #ef4444;
+    --green: #22c55e; --amber: #f59e0b; --rose: #f43f5e; --purple: #a855f7; --cyan: #38bdf8;
+    --blue: #3b82f6; --red: #ef4444;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
   body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
-  .header { max-width: 1360px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-  h1 { margin: 0; font-size: 1.38rem; }
+  .header { max-width: 1380px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  h1 { margin: 0; font-size: 1.36rem; }
   .badge { background: #16a34a; padding: 6px 13px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
-  .grid { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 365px 1fr; gap: 18px; }
-  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .grid { max-width: 1380px; margin: 0 auto; display: grid; grid-template-columns: 365px 1fr; gap: 18px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
   h2 { margin-top: 0; font-size: 1.02rem; color: #e2e8f0; margin-bottom: 10px; }
   button {
@@ -251,23 +274,26 @@ HTML_PAGE = """<!DOCTYPE html>
   label { display: block; font-size: 0.81rem; color: var(--muted); margin: 8px 0 3px; }
   input[type=range] { width: 100%; }
 
-  /* 3-Item Kit Verification Checklist */
   .kit-banner {
     display: flex; justify-content: space-between; align-items: center; padding: 10px 14px;
     border-radius: 10px; background: #0f172a; border: 1px solid var(--border); margin-bottom: 12px;
   }
   .kit-banner.complete { border-color: var(--green); background: rgba(34,197,94,0.14); }
-  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kit-banner.warn { border-color: var(--purple); background: rgba(168,85,247,0.14); }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 1120px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
   .kpi {
-    background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 10px 8px;
+    background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 9px 6px;
     text-align: center; border-top: 3px solid #475569; transition: 0.2s;
   }
-  .kpi.fd.seen { border-top-color: var(--green); background: rgba(34,197,94,0.10); }
-  .kpi.ak.seen { border-top-color: var(--amber); background: rgba(245,158,11,0.10); }
-  .kpi.mn.seen { border-top-color: var(--cyan); background: rgba(56,189,248,0.10); }
-  .kpi .num { font-size: 1.35rem; font-weight: 800; }
-  .kpi .lbl { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
-  .kpi .chk { font-size: 0.75rem; font-weight: 700; margin-top: 4px; }
+  .kpi.c0.seen { border-top-color: var(--green); background: rgba(34,197,94,0.10); }
+  .kpi.c1.seen { border-top-color: var(--amber); background: rgba(245,158,11,0.10); }
+  .kpi.c2.seen { border-top-color: var(--rose); background: rgba(244,63,94,0.10); }
+  .kpi.c3.seen { border-top-color: var(--purple); background: rgba(168,85,247,0.12); }
+  .kpi.c4.seen { border-top-color: var(--cyan); background: rgba(56,189,248,0.10); }
+  .kpi .num { font-size: 1.28rem; font-weight: 800; }
+  .kpi .lbl { font-size: 0.73rem; color: var(--muted); margin-top: 2px; }
+  .kpi .chk { font-size: 0.72rem; font-weight: 700; margin-top: 4px; }
 
   .viewer {
     display: flex; align-items: center; justify-content: center; min-height: 410px;
@@ -280,10 +306,12 @@ HTML_PAGE = """<!DOCTYPE html>
   table { width: 100%; border-collapse: collapse; font-size: 0.83rem; margin-top: 8px; }
   th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); font-weight: 600; }
-  .tag { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 0.76rem; }
+  .tag { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 0.75rem; }
   .tag.c0 { background: rgba(34,197,94,0.2); color: #4ade80; }
   .tag.c1 { background: rgba(245,158,11,0.2); color: #fbbf24; }
-  .tag.c2 { background: rgba(56,189,248,0.2); color: #38bdf8; }
+  .tag.c2 { background: rgba(244,63,94,0.2); color: #fb7185; }
+  .tag.c3 { background: rgba(168,85,247,0.22); color: #c084fc; }
+  .tag.c4 { background: rgba(56,189,248,0.2); color: #38bdf8; }
   .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .row-actions button { width: auto; flex: 1; margin-bottom: 0; padding: 8px 12px; font-size: 0.82rem; }
 </style>
@@ -291,28 +319,35 @@ HTML_PAGE = """<!DOCTYPE html>
 <body>
 <div class="header">
   <div>
-    <h1>WIKA 3-Class ML Kit Inspector & Item Recorder (v4 Ultra-Fast)</h1>
-    <div style="font-size:0.83rem;color:#94a3b8">Detects & Records: <b style="color:#4ade80">Flow Detector</b> • <b style="color:#fbbf24">Allen Key</b> (bare or in cover, ignores empty covers) • <b style="color:#38bdf8">WIKA Manual</b></div>
+    <h1>WIKA 5-Class ML Kit Inspector &amp; Item Recorder (v5)</h1>
+    <div style="font-size:0.83rem;color:#94a3b8">
+      Detects &amp; Records:
+      <b style="color:#4ade80">Flow Detector</b> &bull;
+      <b style="color:#fbbf24">Allen Key (With Cover)</b> &bull;
+      <b style="color:#fb7185">Allen Key (Without Cover)</b> &bull;
+      <b style="color:#c084fc">Only Cover</b> &bull;
+      <b style="color:#38bdf8">WIKA Manual</b>
+    </div>
   </div>
-  <span class="badge">v4 Ultra-Fast C++ Engine</span>
+  <span class="badge">v5 5-Class Cover-State Engine</span>
 </div>
 
 <div class="grid">
   <div class="card">
-    <h2>1. Camera & Upload Controls</h2>
+    <h2>1. Camera &amp; Upload Controls</h2>
     <select id="camFacing" onchange="if(camActive){toggleWebcam().then(()=>toggleWebcam());}">
-      <option value="environment">Rear / Back Camera (Phones & Tablets)</option>
+      <option value="environment">Rear / Back Camera (Phones &amp; Tablets)</option>
       <option value="user">Front / Laptop Webcam</option>
     </select>
     <button id="camBtn" onclick="toggleWebcam()">Start High-Speed Live Camera</button>
 
     <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-      <strong>Upload / Drag & Drop Photo</strong><br>
-      <span style="font-size:0.78rem;color:#94a3b8">Instant 3-class detection & item recording</span>
+      <strong>Upload / Drag &amp; Drop Photo</strong><br>
+      <span style="font-size:0.78rem;color:#94a3b8">Instant 5-class detection &amp; item recording</span>
       <input type="file" id="fileInput" accept="image/*" style="display:none">
     </div>
 
-    <h2>2. Recording & Kit Session</h2>
+    <h2>2. Recording &amp; Kit Session</h2>
     <label>Active Kit / Batch ID:</label>
     <div style="display:flex;gap:6px;margin-bottom:8px">
       <input type="text" id="kitSession" value="KIT-001" style="margin-bottom:0">
@@ -323,15 +358,15 @@ HTML_PAGE = """<!DOCTYPE html>
     </label>
     <button class="record-btn" onclick="manualRecordCurrent()">+ Record Detected Items Now</button>
 
-    <h2 style="margin-top:14px">3. Sample Test Gallery</h2>
+    <h2 style="margin-top:14px">3. Sample &amp; Video Audit Gallery</h2>
     <select id="sampleSelect"></select>
     <button class="secondary" onclick="runSample()">Test Selected Sample</button>
 
     <h2 style="margin-top:14px">4. Confidence Thresholds</h2>
     <label>Flow Detector: <span id="fdVal">78%</span></label>
     <input type="range" id="fdConf" min="40" max="98" value="78" oninput="document.getElementById('fdVal').innerText=this.value+'%'">
-    <label>Allen Key: <span id="akVal">72%</span></label>
-    <input type="range" id="akConf" min="40" max="98" value="72" oninput="document.getElementById('akVal').innerText=this.value+'%'">
+    <label>Allen Key &amp; Cover States: <span id="akVal">70%</span></label>
+    <input type="range" id="akConf" min="40" max="98" value="70" oninput="document.getElementById('akVal').innerText=this.value+'%'">
     <label>WIKA Manual: <span id="mnVal">75%</span></label>
     <input type="range" id="mnConf" min="40" max="98" value="75" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
   </div>
@@ -340,27 +375,37 @@ HTML_PAGE = """<!DOCTYPE html>
     <div class="card">
       <div class="kit-banner" id="kitBanner">
         <div>
-          <strong id="kitTitle">Current Session Checklist (0 / 3 Kit Items Verified)</strong>
+          <strong id="kitTitle">Current Session Status (0 / 3 Core Kit Categories Verified)</strong>
           <div style="font-size:0.79rem;color:#94a3b8" id="perfStats">Ready — start camera or test a photo.</div>
         </div>
         <span id="kitBadge" style="font-weight:700;font-size:0.85rem;color:#fbbf24">IN PROGRESS</span>
       </div>
 
       <div class="kpis">
-        <div class="kpi fd" id="kpi0">
+        <div class="kpi c0" id="kpi0">
           <div class="num" id="cnt0">0</div>
-          <div class="lbl">Flow Detectors Recorded</div>
-          <div class="chk" id="chk0" style="color:#64748b">Pending in kit</div>
+          <div class="lbl">Flow Detector</div>
+          <div class="chk" id="chk0" style="color:#64748b">Pending</div>
         </div>
-        <div class="kpi ak" id="kpi1">
+        <div class="kpi c1" id="kpi1">
           <div class="num" id="cnt1">0</div>
-          <div class="lbl">Allen Keys Recorded</div>
-          <div class="chk" id="chk1" style="color:#64748b">Pending in kit</div>
+          <div class="lbl">Allen Key (With Cover)</div>
+          <div class="chk" id="chk1" style="color:#64748b">Pending</div>
         </div>
-        <div class="kpi mn" id="kpi2">
+        <div class="kpi c2" id="kpi2">
           <div class="num" id="cnt2">0</div>
-          <div class="lbl">Manuals Recorded</div>
-          <div class="chk" id="chk2" style="color:#64748b">Pending in kit</div>
+          <div class="lbl">Allen Key (Without Cover)</div>
+          <div class="chk" id="chk2" style="color:#64748b">Bare Key</div>
+        </div>
+        <div class="kpi c3" id="kpi3">
+          <div class="num" id="cnt3">0</div>
+          <div class="lbl">Only Cover (Empty)</div>
+          <div class="chk" id="chk3" style="color:#64748b">Empty Cover</div>
+        </div>
+        <div class="kpi c4" id="kpi4">
+          <div class="num" id="cnt4">0</div>
+          <div class="lbl">WIKA Manual</div>
+          <div class="chk" id="chk4" style="color:#64748b">Pending</div>
         </div>
       </div>
 
@@ -397,45 +442,55 @@ HTML_PAGE = """<!DOCTYPE html>
 <script>
 let camStream = null, camActive = false;
 let latestDetections = [];
-let smoothBoxes = {};  // class_id -> smoothed [x1,y1,x2,y2] for ultra-snappy 60 FPS overlay
-let kitSeen = {0: false, 1: false, 2: false};
+let smoothBoxes = {};
+let kitSeen = {0: false, 1: false, 2: false, 3: false, 4: false};
 let kitNum = 1;
 const sendCanvas = document.createElement('canvas');
 
 const COLORS = {
   0: { stroke: '#22c55e', bg: '#15803d' },
   1: { stroke: '#f59e0b', bg: '#b45309' },
-  2: { stroke: '#38bdf8', bg: '#0369a1' }
+  2: { stroke: '#f43f5e', bg: '#be123c' },
+  3: { stroke: '#a855f7', bg: '#7e22ce' },
+  4: { stroke: '#38bdf8', bg: '#0369a1' }
 };
 
 function updateKitChecklistUI(detections) {
   detections.forEach(d => { kitSeen[d.class_id] = true; });
-  let seenCount = 0;
-  [0, 1, 2].forEach(cid => {
+  [0, 1, 2, 3, 4].forEach(cid => {
     const kpi = document.getElementById('kpi' + cid);
     const chk = document.getElementById('chk' + cid);
     if (kitSeen[cid]) {
-      seenCount++;
       kpi.classList.add('seen');
-      chk.textContent = '✓ Verified in Kit';
+      chk.textContent = cid === 3 ? '⚠ Empty Cover Seen' : '✓ Detected';
       chk.style.color = COLORS[cid].stroke;
     } else {
       kpi.classList.remove('seen');
-      chk.textContent = 'Pending in kit';
+      chk.textContent = cid === 3 ? 'Empty Cover' : (cid === 2 ? 'Bare Key' : 'Pending');
       chk.style.color = '#64748b';
     }
   });
+  const hasFD = kitSeen[0];
+  const hasAK = kitSeen[1] || kitSeen[2];
+  const hasMN = kitSeen[4];
+  const coreCount = (hasFD ? 1 : 0) + (hasAK ? 1 : 0) + (hasMN ? 1 : 0);
+
   const banner = document.getElementById('kitBanner');
   const badge = document.getElementById('kitBadge');
   document.getElementById('kitTitle').textContent =
-    `${document.getElementById('kitSession').value} Checklist (${seenCount} / 3 Kit Items Verified)`;
-  if (seenCount === 3) {
+    `${document.getElementById('kitSession').value} Checklist (${coreCount} / 3 Core Kit Items Verified)`;
+
+  banner.classList.remove('complete', 'warn');
+  if (kitSeen[3] && !kitSeen[1]) {
+    banner.classList.add('warn');
+    badge.textContent = '⚠ ONLY COVER (NO ALLEN KEY)';
+    badge.style.color = '#c084fc';
+  } else if (coreCount === 3) {
     banner.classList.add('complete');
     badge.textContent = '✓ COMPLETE KIT (3/3)';
     badge.style.color = '#4ade80';
   } else {
-    banner.classList.remove('complete');
-    badge.textContent = `${seenCount}/3 VERIFIED`;
+    badge.textContent = `${coreCount}/3 VERIFIED`;
     badge.style.color = '#fbbf24';
   }
 }
@@ -443,7 +498,7 @@ function updateKitChecklistUI(detections) {
 function nextKitSession() {
   kitNum++;
   document.getElementById('kitSession').value = 'KIT-' + String(kitNum).padStart(3, '0');
-  kitSeen = {0: false, 1: false, 2: false};
+  kitSeen = {0: false, 1: false, 2: false, 3: false, 4: false};
   updateKitChecklistUI([]);
 }
 
@@ -465,8 +520,10 @@ async function refreshRecordsUI() {
     const r = await fetch('/api/records');
     const d = await r.json();
     document.getElementById('cnt0').textContent = d.counts.flow_detector;
-    document.getElementById('cnt1').textContent = d.counts.allen_key;
-    document.getElementById('cnt2').textContent = d.counts.manual;
+    document.getElementById('cnt1').textContent = d.counts.allen_with_cover;
+    document.getElementById('cnt2').textContent = d.counts.allen_without_cover;
+    document.getElementById('cnt3').textContent = d.counts.only_cover;
+    document.getElementById('cnt4').textContent = d.counts.manual;
     document.getElementById('totalRecs').textContent = d.counts.total;
 
     const tb = document.getElementById('recTable');
@@ -501,7 +558,7 @@ async function manualRecordCurrent() {
 async function clearRecords() {
   if (!confirm('Clear all recorded items from database?')) return;
   await fetch('/api/records/clear', { method: 'POST' });
-  kitSeen = {0: false, 1: false, 2: false};
+  kitSeen = {0: false, 1: false, 2: false, 3: false, 4: false};
   updateKitChecklistUI([]);
   refreshRecordsUI();
 }
@@ -515,10 +572,10 @@ function drawFastBoxes(videoEl, detections, inferMs) {
   ctx.clearRect(0, 0, vw, vh);
 
   ctx.fillStyle = 'rgba(11, 17, 32, 0.84)';
-  ctx.fillRect(10, 10, 320, 32);
+  ctx.fillRect(10, 10, 335, 32);
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 13.5px Segoe UI, sans-serif';
-  ctx.fillText(`Live 60 FPS | ML Box: ${inferMs} ms | Items: ${detections.length}`, 18, 31);
+  ctx.fillText(`v5 Live 60 FPS | ML: ${inferMs} ms | Items: ${detections.length}`, 18, 31);
 
   const activeKeys = new Set();
   detections.forEach((d, idx) => {
@@ -527,7 +584,7 @@ function drawFastBoxes(videoEl, detections, inferMs) {
     let [x1, y1, x2, y2] = d.bbox;
     if (smoothBoxes[key]) {
       const p = smoothBoxes[key];
-      const alpha = 0.68; // Snappy fast response with jitter damping
+      const alpha = 0.68;
       x1 = p[0] * (1 - alpha) + x1 * alpha;
       y1 = p[1] * (1 - alpha) + y1 * alpha;
       x2 = p[2] * (1 - alpha) + x2 * alpha;
@@ -541,11 +598,11 @@ function drawFastBoxes(videoEl, detections, inferMs) {
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
     const lbl = `${d.short_label}: ${(d.confidence * 100).toFixed(1)}%`;
-    ctx.font = 'bold 15px Segoe UI, sans-serif';
+    ctx.font = 'bold 14px Segoe UI, sans-serif';
     const tw = ctx.measureText(lbl).width;
-    const ty = Math.max(0, y1 - 27);
+    const ty = Math.max(0, y1 - 26);
     ctx.fillStyle = pal.bg;
-    ctx.fillRect(x1, ty, tw + 14, 25);
+    ctx.fillRect(x1, ty, tw + 14, 24);
     ctx.fillStyle = '#fff';
     ctx.fillText(lbl, x1 + 7, ty + 17);
   });
@@ -591,16 +648,16 @@ async function toggleWebcam() {
     const detectLoop = async () => {
       if (!camActive) return;
       if (video.videoWidth > 0) {
-        // 640px frame (~22 KB) preserves thin overhead bare & bagged Allen keys and small Manual text!
         const scale = Math.min(1.0, 640.0 / video.videoWidth);
         const sw = Math.round(video.videoWidth * scale);
         const sh = Math.round(video.videoHeight * scale);
         sendCanvas.width = sw;
         sendCanvas.height = sh;
         sendCanvas.getContext('2d').drawImage(video, 0, 0, sw, sh);
-        const b64 = sendCanvas.toDataURL('image/jpeg', 0.70).split(',')[1];
+        const b64 = sendCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
 
         try {
+          const akThr = document.getElementById('akConf').value / 100.0;
           const res = await fetch('/api/detect_boxes', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -609,7 +666,8 @@ async function toggleWebcam() {
               orig_w: video.videoWidth,
               orig_h: video.videoHeight,
               conf_fd: document.getElementById('fdConf').value / 100.0,
-              conf_ak: document.getElementById('akConf').value / 100.0,
+              conf_ak: akThr,
+              conf_cover: akThr,
               conf_man: document.getElementById('mnConf').value / 100.0,
               auto_record: document.getElementById('autoRecord').checked,
               kit_session: document.getElementById('kitSession').value
@@ -620,7 +678,7 @@ async function toggleWebcam() {
             latestDetections = out.detections || [];
             drawFastBoxes(video, latestDetections, out.inference_ms);
             document.getElementById('perfStats').innerText =
-              `ML Boxing Speed: ${out.inference_ms} ms (~${Math.round(1000/Math.max(1,out.inference_ms))} Hz capacity)`;
+              `ML Boxing Speed: ${out.inference_ms} ms | Active Targets: ${latestDetections.length}`;
             if (latestDetections.length > 0) updateKitChecklistUI(latestDetections);
             if (out.recorded_new > 0) refreshRecordsUI();
           }
@@ -637,6 +695,7 @@ async function toggleWebcam() {
 async function sendStaticImage(b64Data, sourceName) {
   stopWebcamIfActive();
   document.getElementById('perfStats').innerText = 'Analyzing image...';
+  const akThr = document.getElementById('akConf').value / 100.0;
   const res = await fetch('/api/detect', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -644,7 +703,8 @@ async function sendStaticImage(b64Data, sourceName) {
       image_b64: b64Data,
       source: sourceName,
       conf_fd: document.getElementById('fdConf').value / 100.0,
-      conf_ak: document.getElementById('akConf').value / 100.0,
+      conf_ak: akThr,
+      conf_cover: akThr,
       conf_man: document.getElementById('mnConf').value / 100.0,
       auto_record: document.getElementById('autoRecord').checked,
       kit_session: document.getElementById('kitSession').value
@@ -705,14 +765,19 @@ async function runSample() {
 """
 
 
-def run_static_detection(img_bgr, conf_fd, conf_ak, conf_man, source_name, auto_record=False, kit_session="KIT-001"):
+def run_static_detection(img_bgr, conf_fd, conf_ak, conf_cover, conf_man, source_name, auto_record=False, kit_session="KIT-001"):
     t0 = time.perf_counter()
     dets, n_props = detect_objects_in_image(
-        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man
+        img_bgr,
+        MODEL_BUNDLE,
+        conf_thresh_fd=conf_fd,
+        conf_thresh_ak=conf_ak,
+        conf_thresh_cover=conf_cover,
+        conf_thresh_man=conf_man,
     )
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
-    vis = annotate_frame_v4(img_bgr, dets)
+    vis = annotate_frame_v5(img_bgr, dets)
     _, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     b64_out = base64.b64encode(buf.tobytes()).decode("ascii")
 
@@ -726,11 +791,17 @@ def run_static_detection(img_bgr, conf_fd, conf_ak, conf_man, source_name, auto_
     }
 
 
-def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak, conf_man, auto_record=True, kit_session="KIT-001"):
+def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak, conf_cover, conf_man, auto_record=True, kit_session="KIT-001"):
     global PREV_WEBCAM_DETS
     t0 = time.perf_counter()
     raw_dets, n_props = detect_objects_in_image(
-        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man, max_scan_dim=576
+        img_bgr,
+        MODEL_BUNDLE,
+        conf_thresh_fd=conf_fd,
+        conf_thresh_ak=conf_ak,
+        conf_thresh_cover=conf_cover,
+        conf_thresh_man=conf_man,
+        max_scan_dim=576,
     )
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
@@ -740,10 +811,9 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak, conf_man, a
         x1, y1, x2, y2 = d["bbox"]
         d["bbox"] = [int(round(x1 * sx)), int(round(y1 * sy)), int(round(x2 * sx)), int(round(y2 * sy))]
 
-    # Instantaneous single-frame boxing for high-confidence targets (>= 82%), 2-frame debounce for borderline targets
     stable_dets = []
     for d in raw_dets:
-        if d["confidence"] >= 0.82 or any(
+        if d["confidence"] >= 0.80 or any(
             p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.25
             for p in PREV_WEBCAM_DETS
         ):
@@ -805,7 +875,7 @@ class DetectorHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
         elif parsed.path == "/api/health":
-            self._send_json({"status": "ok", "engine": "v4.0-ultrafast-3class", "classes": list(SHORT_LABELS.values())})
+            self._send_json({"status": "ok", "engine": "v5.0-ultrafast-5class", "classes": list(SHORT_LABELS.values())})
         elif parsed.path == "/api/records":
             self._send_json(query_records_summary(limit=30))
         elif parsed.path == "/api/records/csv":
@@ -813,13 +883,13 @@ class DetectorHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self._send_cors_headers()
             self.send_header("Content-Type", "text/csv; charset=utf-8")
-            self.send_header("Content-Disposition", 'attachment; filename="wika_recorded_items.csv"')
+            self.send_header("Content-Disposition", 'attachment; filename="wika_recorded_items_v5.csv"')
             self.send_header("Content-Length", str(len(csv_data)))
             self.end_headers()
             self.wfile.write(csv_data)
         elif parsed.path == "/api/samples":
             samples = []
-            for prefix, dpath in [("multi", SYNTH_DIR), ("kit", KIT_DIR), ("calib", CALIB_DIR), ("raw", RAW_DIR)]:
+            for prefix, dpath in [("audit", AUDIT_DIR), ("kit", KIT_DIR), ("multi", SYNTH_DIR), ("calib", CALIB_DIR), ("raw", RAW_DIR)]:
                 if os.path.exists(dpath):
                     samples.extend([f"{prefix}/{f}" for f in sorted(os.listdir(dpath)) if f.endswith(".jpg")])
             self._send_json({"samples": samples})
@@ -827,17 +897,18 @@ class DetectorHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             name = qs.get("name", [""])[0]
             conf_fd = float(qs.get("conf_fd", ["0.78"])[0])
-            conf_ak = float(qs.get("conf_ak", ["0.72"])[0])
+            conf_ak = float(qs.get("conf_ak", ["0.70"])[0])
+            conf_cover = float(qs.get("conf_cover", [str(conf_ak)])[0])
             conf_man = float(qs.get("conf_man", ["0.75"])[0])
             auto_rec = qs.get("auto_record", ["0"])[0] == "1"
             kit_sess = qs.get("kit_session", ["KIT-001"])[0]
-            folder_map = {"kit/": KIT_DIR, "calib/": CALIB_DIR, "multi/": SYNTH_DIR, "raw/": RAW_DIR}
+            folder_map = {"audit/": AUDIT_DIR, "kit/": KIT_DIR, "calib/": CALIB_DIR, "multi/": SYNTH_DIR, "raw/": RAW_DIR}
             folder = next((v for k, v in folder_map.items() if name.startswith(k)), RAW_DIR)
             img = cv2.imread(os.path.join(folder, os.path.basename(name)))
             if img is None:
                 self._send_json({"error": "Sample not found"}, 404)
                 return
-            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_man, os.path.basename(name), auto_rec, kit_sess))
+            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_cover, conf_man, os.path.basename(name), auto_rec, kit_sess))
         else:
             self.send_response(404)
             self.end_headers()
@@ -853,7 +924,7 @@ class DetectorHandler(BaseHTTPRequestHandler):
         if self.path == "/api/reload_model":
             global MODEL_BUNDLE
             MODEL_BUNDLE = load_or_rebuild_cloud_model()
-            self._send_json({"reloaded": True, "version": MODEL_BUNDLE.get("version")})
+            self._send_json({"reloaded": True, "version": MODEL_BUNDLE.get("calibration_version")})
             return
         if self.path == "/api/record_manual":
             n = insert_recorded_items(body.get("detections", []), body.get("source", "manual"), body.get("kit_session", "KIT-001"))
@@ -867,7 +938,8 @@ class DetectorHandler(BaseHTTPRequestHandler):
             return
 
         conf_fd = float(body.get("conf_fd", 0.78))
-        conf_ak = float(body.get("conf_ak", 0.72))
+        conf_ak = float(body.get("conf_ak", 0.70))
+        conf_cover = float(body.get("conf_cover", conf_ak))
         conf_man = float(body.get("conf_man", 0.75))
         auto_rec = bool(body.get("auto_record", True))
         kit_sess = str(body.get("kit_session", "KIT-001"))
@@ -875,9 +947,9 @@ class DetectorHandler(BaseHTTPRequestHandler):
         if self.path == "/api/detect_boxes":
             orig_w = int(body.get("orig_w", img.shape[1]))
             orig_h = int(body.get("orig_h", img.shape[0]))
-            self._send_json(run_webcam_boxes_only(img, orig_w, orig_h, conf_fd, conf_ak, conf_man, auto_rec, kit_sess))
+            self._send_json(run_webcam_boxes_only(img, orig_w, orig_h, conf_fd, conf_ak, conf_cover, conf_man, auto_rec, kit_sess))
         elif self.path == "/api/detect":
-            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_man, body.get("source", "upload"), auto_rec, kit_sess))
+            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_cover, conf_man, body.get("source", "upload"), auto_rec, kit_sess))
         else:
             self.send_response(404)
             self.end_headers()
@@ -895,14 +967,14 @@ class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
 def main():
     default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
     default_port = int(os.environ.get("PORT", "8098"))
-    parser = argparse.ArgumentParser(description="WIKA v4 Ultra-Fast 3-Class ML Web App & Item Recorder")
+    parser = argparse.ArgumentParser(description="WIKA v5 Ultra-Fast 5-Class ML Web App & Item Recorder")
     parser.add_argument("--host", default=default_host)
     parser.add_argument("--port", type=int, default=default_port)
     args = parser.parse_args()
 
     server = ExclusiveThreadingHTTPServer((args.host, args.port), DetectorHandler)
     print("\n============================================================")
-    print(" WIKA ML Kit Inspector v4 (Ultra-Fast 3-Class + Recorder):")
+    print(" WIKA ML Kit Inspector v5 (5-Class Cover-State + Recorder):")
     print(f"   http://{args.host}:{args.port}")
     print("============================================================\n")
     server.serve_forever()
