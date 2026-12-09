@@ -591,8 +591,8 @@ async function toggleWebcam() {
     const detectLoop = async () => {
       if (!camActive) return;
       if (video.videoWidth > 0) {
-        // Compact 384px frame (~9 KB) for maximum boxing speed!
-        const scale = Math.min(1.0, 384.0 / video.videoWidth);
+        // 640px frame (~22 KB) preserves thin overhead bare & bagged Allen keys and small Manual text!
+        const scale = Math.min(1.0, 640.0 / video.videoWidth);
         const sw = Math.round(video.videoWidth * scale);
         const sh = Math.round(video.videoHeight * scale);
         sendCanvas.width = sw;
@@ -730,7 +730,7 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak, conf_man, a
     global PREV_WEBCAM_DETS
     t0 = time.perf_counter()
     raw_dets, n_props = detect_objects_in_image(
-        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man, max_scan_dim=360
+        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man, max_scan_dim=576
     )
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 

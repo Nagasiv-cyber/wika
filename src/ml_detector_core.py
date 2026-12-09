@@ -92,11 +92,11 @@ def clip_box(box, w, h):
     return [x1, y1, x2, y2]
 
 
-def deduplicate_boxes(boxes, iou_thresh=0.74, max_keep=24):
+def deduplicate_boxes(boxes, iou_thresh=0.74, max_keep=85):
     if not boxes:
         return []
     arr = np.asarray(boxes, dtype=np.float32)
-    valid = ((arr[:, 2] - arr[:, 0]) >= 12) & ((arr[:, 3] - arr[:, 1]) >= 12)
+    valid = ((arr[:, 2] - arr[:, 0]) >= 10) & ((arr[:, 3] - arr[:, 1]) >= 10)
     arr = arr[valid]
     if len(arr) == 0:
         return []
@@ -124,6 +124,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.75):
         return []
     final_dets = []
     for cid in [0, 1, 2]:
+        c_cont = 0.48 if cid == 2 else containment_thresh
         cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
         kept = []
         for cand in cls_dets:
@@ -139,7 +140,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.75):
                 ix1, iy1 = max(b1[0], b2[0]), max(b1[1], b2[1])
                 ix2, iy2 = min(b1[2], b2[2]), min(b1[3], b2[3])
                 inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-                if inter / float(min(a1, a2)) >= containment_thresh:
+                if inter / float(min(a1, a2)) >= c_cont:
                     suppress = True
                     break
             if not suppress:
@@ -239,28 +240,27 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
     b_ch = img_bgr[:, :, 0].astype(np.int16)
     r_ch = img_bgr[:, :, 2].astype(np.int16)
 
-    # Cool-white paper vs warm wood table (webcam-calibrated: V > 130, S < 48, B - R >= -8)
-    paper = ((S < 48) & (V > 130) & ((b_ch - r_ch) >= -8)).astype(np.uint8) * 255
-    paper_closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+    # Cool-white / webcam blue-tinted paper vs warm wood table (allows S up to 78 when B >= R - 8!)
+    paper = ((S < 78) & (V > 130) & ((b_ch - r_ch) >= -8)).astype(np.uint8) * 255
+    paper_closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     paper_closed = cv2.morphologyEx(paper_closed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
 
-    # Dark printed ink / bars / diagram mask (webcam-blur tolerant: bh_ink > 18)
+    # Dark printed ink / bars / diagram mask (webcam-blur tolerant: bh_ink > 14)
     ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv), np.ones((7, 7), np.uint8))
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
-    ink = ((bh_ink > 18) & (S < 75) & (ymask_dil == 0)).astype(np.uint8) * 255
+    ink = ((bh_ink > 14) & (S < 85) & (ymask_dil == 0)).astype(np.uint8) * 255
 
     nl, _, stats, _ = cv2.connectedComponentsWithStats(paper_closed)
     for i in range(1, nl):
         x, y, bw, bh, area = stats[i]
-        if bw < 35 or bh < 35 or area < 1300:
+        if bw < 28 or bh < 28 or area < 900:
             continue
         aspect = bw / float(bh)
-        # Allow wider aspect up to 3.8 when a landscape manual is partially clipped at top/bottom webcam edge
         touches_v_edge = (y <= 4) or ((y + bh) >= (h - 4))
         max_asp = 3.8 if touches_v_edge else 2.1
         if 0.45 <= aspect <= max_asp:
             ink_inside = float((ink[y+3:max(y+4, y+bh-3), x+3:max(x+4, x+bw-3)] > 0).mean())
-            if ink_inside >= 0.020:
+            if ink_inside >= 0.018:
                 proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
 
     # Fallback: if lighting makes paper warmer, group dense printed ink on light surface and expand to page edges
@@ -296,77 +296,115 @@ def _propose_allen_key_regions(img_bgr, gray, hsv, lab):
     ymask_dil = cv2.dilate(ymask, np.ones((7, 7), np.uint8))
     rmask_dil = cv2.dilate(compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab), np.ones((5, 5), np.uint8))
 
-    # Find red zipper y-coordinate (if a clear bag is present) so zip-ties extending ABOVE the bag seal are cleanly stripped
-    red_ys, red_xs = np.where(rmask_dil > 0)
-    zipper_y = None
-    if len(red_xs) > 40 and (red_xs.max() - red_xs.min()) > 0.30 * w:
-        # Check thin horizontal red stripe near top of bag
-        ry_med = int(np.percentile(red_ys, 25))
-        zipper_y = ry_med
+    # Detect individual horizontal red bag-zipper lines locally (so a bag at the bottom NEVER blinds objects above it!)
+    zipper_lines = []  # list of (zx1, zx2, zy)
+    nl_r, _, st_r, _ = cv2.connectedComponentsWithStats(rmask_dil)
+    for ri in range(1, nl_r):
+        rx, ry, rbw, rbh, _ = st_r[ri]
+        if rbw >= int(45 * sf) and (rbw / float(max(1, rbh))) >= 4.0:
+            zipper_lines.append((rx, rx + rbw, ry + rbh // 2))
 
-    # --- Cue A: Three-pass Black-Hat Dark-Steel + Webcam Soft-Specular Chrome Mask ---
-    k_bh = max(13, int(23 * sf) | 1)
+    # Detect individual yellow CAUTION stickers locally for per-bag occlusion bridging
+    yellow_boxes = []
+    nl_y, _, st_y, _ = cv2.connectedComponentsWithStats(ymask_dil)
+    for yi in range(1, nl_y):
+        yx, yy, ybw, ybh, yarea = st_y[yi]
+        if ybw >= int(25 * sf) and ybh >= int(18 * sf) and yarea >= int(400 * sf * sf):
+            yellow_boxes.append((yx, yy, yx + ybw, yy + ybh))
+
+    # --- Cue A: Multi-Sensitivity Metallic Steel + Overhead Bagged/Bare Allen Key Detector ---
+    k_bh = max(11, int(19 * sf) | 1)
     kern_bh = np.ones((k_bh, k_bh), np.uint8)
     bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kern_bh)
     th = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kern_bh)
-    chrome_spec = (th > 42) & (V > 205) & (S < 28)
+    chrome_spec = (th > 36) & (V > 195) & (S < 32)
 
-    # Exclude large solid paper manual regions so webcam soft-metallic threshold doesn't pick up paper margins
     b_ch_a, r_ch_a = img_bgr[:, :, 0].astype(np.int16), img_bgr[:, :, 2].astype(np.int16)
-    raw_paper = ((S < 46) & (V > 132) & ((b_ch_a - r_ch_a) >= -6)).astype(np.uint8) * 255
-    raw_paper = cv2.morphologyEx(raw_paper, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))
-    raw_paper = cv2.dilate(raw_paper, np.ones((7, 7), np.uint8))
-    webcam_silver = ((th > 15) & (V > 162) & (S < 28) & (raw_paper == 0)) | ((bh > 18) & (S < 65) & (raw_paper == 0))
+    raw_paper = ((S < 78) & (V > 140) & ((b_ch_a - r_ch_a) >= -6)).astype(np.uint8) * 255
+    raw_paper = cv2.morphologyEx(raw_paper, cv2.MORPH_OPEN, np.ones((27, 27), np.uint8))
+    raw_paper = cv2.dilate(raw_paper, np.ones((5, 5), np.uint8))
+
+    # Pass 3 captures low-contrast silver/gray Allen keys inside translucent bags on overhead desks (bh>12 or th>12 & low S)!
+    webcam_overhead = (((th > 12) & (V > 135) & (S < 36)) | ((bh > 13) & (S < 55))) & (raw_paper == 0)
 
     valid_metallic_boxes = []
     for pass_idx, raw_cond in enumerate([
-        (bh > 32) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
-        ((bh > 32) | chrome_spec) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
-        webcam_silver & (ymask_dil == 0) & (rmask_dil == 0),
+        (bh > 30) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
+        ((bh > 26) | chrome_spec) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
+        webcam_overhead & (ymask_dil == 0) & (rmask_dil == 0),
     ]):
         steel = raw_cond.astype(np.uint8) * 255
-        steel = cv2.morphologyEx(steel, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-        steel = cv2.morphologyEx(steel, cv2.MORPH_CLOSE, np.ones((5 if pass_idx == 0 else 7, 5 if pass_idx == 0 else 7), np.uint8))
+        if pass_idx < 2:
+            steel = cv2.morphologyEx(steel, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        steel = cv2.morphologyEx(steel, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         nl, labels, st, _ = cv2.connectedComponentsWithStats(steel)
 
         for i in range(1, nl):
             x, y, bw, bh_c, area = st[i]
-            if max(bw, bh_c) < int(20 * sf) or area < int(32 * sf * sf):
+            if max(bw, bh_c) < int(18 * sf) or area < int(24 * sf * sf):
                 continue
-            if zipper_y is not None and y < (zipper_y - int(12 * sf)):
-                if bw < 0.28 * w and float(np.percentile(V[labels == i], 85)) < 92.0:
-                    continue
+            # Reject outer frame/desk border trim strips hugging left/right camera edges
+            if (x <= 4 or (x + bw) >= (w - 4)) and (bw / float(max(1, bh_c))) < 0.24:
+                continue
+
+            # Local per-bag zip-tie check: ONLY reject thin matte-black vertical tails directly crossing/above a local zipper!
+            is_local_ziptie_tail = False
+            cx_comp = x + bw * 0.5
+            for zx1, zx2, zy in zipper_lines:
+                if (zx1 - 10 <= cx_comp <= zx2 + 10) and (y < zy - int(8 * sf)) and ((y + bh_c) >= zy - int(15 * sf)):
+                    if bw < 0.15 * w and float(np.percentile(V[labels == i], 85)) < 98.0:
+                        is_local_ziptie_tail = True
+                        break
+            if is_local_ziptie_tail:
+                continue
 
             comp_pts = np.column_stack(np.where(labels == i))[:, ::-1].astype(np.float32)
-            if len(comp_pts) < 10:
+            if len(comp_pts) < 8:
                 continue
             (_, _), (rw, rh), _ = cv2.minAreaRect(comp_pts)
             major, minor = max(1.0, max(rw, rh)), max(1.0, min(rw, rh))
             dil_comp = cv2.dilate((labels == i).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
             p90_v = float(np.percentile(V[dil_comp], 90))
 
-            if pass_idx == 0 and (zipper_y is None or y > zipper_y):
+            if pass_idx in (0, 2):
                 valid_metallic_boxes.append([x, y, x + bw, y + bh_c, area, p90_v])
 
             if (minor / major) < 0.085 and p90_v < 115.0:
                 continue
 
-            if (minor / major) >= 0.095 and major >= 68.0 * sf:
-                pad = max(4, int(8 * sf))
+            # Overhead table Allen keys can have major >= 42 * sf!
+            if (minor / major) >= 0.090 and major >= 42.0 * sf:
+                pad = max(3, int(6 * sf))
                 proposals.append(clip_box([x - pad, y - pad, x + bw + pad, y + bh_c + pad], w, h))
                 if pass_idx == 0:
-                    proposals.append(clip_box([x - 2, y - 2, x + bw + 2, y + bh_c + 2], w, h))
+                    proposals.append(clip_box([x - 1, y - 1, x + bw + 1, y + bh_c + 1], w, h))
 
-    # Bridge metallic fragments occluded BEHIND a yellow CAUTION sticker (kit_03!) or split by chrome reflection (kit_11!)
-    if len(valid_metallic_boxes) >= 2:
-        # Take top-4 largest dark/steel fragments (prioritizing genuine dark steel shadow facets p90_v < 245)
+    # Per-Yellow-Sticker Local Occlusion Bridging (merges fragments around EACH individual yellow sticker separately!)
+    for yx1, yy1, yx2, yy2 in yellow_boxes:
+        yw, yh = yx2 - yx1, yy2 - yy1
+        expand_x, expand_y = int(yw * 0.45), int(yh * 0.85)
+        near_frags = [
+            b for b in valid_metallic_boxes
+            if b[0] >= (yx1 - expand_x) and b[2] <= (yx2 + expand_x)
+            and b[1] >= (yy1 - int(yh * 0.55)) and b[3] <= (yy2 + expand_y)
+        ]
+        if len(near_frags) >= 2:
+            top_f = sorted(near_frags, key=lambda b: b[4], reverse=True)[:4]
+            ux1, uy1 = min(b[0] for b in top_f), min(b[1] for b in top_f)
+            ux2, uy2 = max(b[2] for b in top_f), max(b[3] for b in top_f)
+            if max(ux2 - ux1, uy2 - uy1) >= 48.0 * sf and min(ux2 - ux1, uy2 - uy1) >= 18.0 * sf:
+                pad = max(3, int(6 * sf))
+                proposals.append(clip_box([ux1 - pad, uy1 - pad, ux2 + pad, uy2 + pad], w, h))
+
+    # When no yellow stickers exist (bare Allen keys on wood or white-back covers like kit_01 / kit_11), bridge nearby steel fragments!
+    if not yellow_boxes and len(valid_metallic_boxes) >= 2:
         top_frags = sorted(valid_metallic_boxes, key=lambda b: b[4], reverse=True)[:4]
         for k_sub in range(2, len(top_frags) + 1):
             sub = top_frags[:k_sub]
             ux1, uy1 = min(b[0] for b in sub), min(b[1] for b in sub)
             ux2, uy2 = max(b[2] for b in sub), max(b[3] for b in sub)
-            if max(ux2 - ux1, uy2 - uy1) >= 80.0 * sf and min(ux2 - ux1, uy2 - uy1) >= 26.0 * sf:
-                pad = max(4, int(7 * sf))
+            if max(ux2 - ux1, uy2 - uy1) >= 65.0 * sf and min(ux2 - ux1, uy2 - uy1) >= 22.0 * sf and (ux2 - ux1) < 0.82 * w:
+                pad = max(3, int(6 * sf))
                 proposals.append(clip_box([ux1 - pad, uy1 - pad, ux2 + pad, uy2 + pad], w, h))
 
     # --- Cue B: Local White/Light Card Interior Object Extractor (phone screens calib_02/03 & studio ref_08) ---
@@ -424,7 +462,7 @@ def _propose_multiscale_windows(img_bgr):
     return proposals
 
 
-def propose_regions(img_bgr, include_grid=False, max_scan_dim=384):
+def propose_regions(img_bgr, include_grid=False, max_scan_dim=576):
     h_orig, w_orig = img_bgr.shape[:2]
     scale = float(max_scan_dim) / max(h_orig, w_orig) if max(h_orig, w_orig) > max_scan_dim else 1.0
     scan_img = cv2.resize(img_bgr, (int(w_orig * scale), int(h_orig * scale)), interpolation=cv2.INTER_AREA) if scale < 1.0 else img_bgr
@@ -441,7 +479,7 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=384):
         props.extend(_propose_multiscale_windows(scan_img))
 
     dedup_thr = 0.85 if include_grid else 0.72
-    max_k = 120 if include_grid else 22
+    max_k = 140 if include_grid else 85
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -468,11 +506,11 @@ def extract_allen_foreground_mask(patch_bgr, gray, hsv):
         blur_g = cv2.GaussianBlur(gray, (3, 3), 0)
         bh = cv2.morphologyEx(blur_g, cv2.MORPH_BLACKHAT, np.ones((15, 15), np.uint8))
         th = cv2.morphologyEx(blur_g, cv2.MORPH_TOPHAT, np.ones((15, 15), np.uint8))
-        mask = (((bh > 32) | ((th > 18) & (V > 165) & (S < 28))) & (S < 90) & (ymask_dil == 0)).astype(np.uint8) * 255
+        mask = (((bh > 28) | ((th > 16) & (V > 155) & (S < 32))) & (S < 90) & (ymask_dil == 0)).astype(np.uint8) * 255
         if np.count_nonzero(mask) < 35:
-            mask = (((bh > 18) | ((th > 14) & (V > 158) & (S < 30))) & (S < 80) & (ymask_dil == 0)).astype(np.uint8) * 255
+            mask = (((bh > 11) | ((th > 11) & (V > 130) & (S < 38))) & (S < 80) & (ymask_dil == 0)).astype(np.uint8) * 255
         if float((ymask_dil > 0).mean()) > 0.20 and np.count_nonzero(mask) > 25:
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((23, 23), np.uint8))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
 
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
@@ -630,15 +668,15 @@ def extract_roi_features(bgr_roi):
     yellow_total = float(ymask.mean())
     yellow_center = float(ymask[12:52, 12:52].mean())
 
-    # WIKA Manual Booklet & Printed Typography Descriptors (webcam-blur tolerant!)
+    # WIKA Manual Booklet & Printed Typography Descriptors (handles cool blue webcam white-balance S < 78!)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
     b_bgr, r_bgr = patch[:, :, 0].astype(np.int16), patch[:, :, 2].astype(np.int16)
-    cool_paper = ((S < 48) & (V > 130) & ((b_bgr - r_bgr) >= -8)).astype(np.float32)
+    cool_paper = ((S < 78) & (V > 130) & ((b_bgr - r_bgr) >= -8)).astype(np.float32)
     paper_total = float(cool_paper.mean())
     paper_inner = float(cool_paper[8:56, 8:56].mean())
 
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
-    ink_mask = ((bh_ink > 17) & (S < 75) & (ymask == 0)).astype(np.float32)
+    ink_mask = ((bh_ink > 14) & (S < 85) & (ymask == 0)).astype(np.float32)
     ink_inner = float(ink_mask[6:58, 6:58].mean())
     # Horizontal text-line stripe periodicity (row-mean std of ink inside page!)
     row_ink_profile = ink_mask[6:58, 6:58].mean(axis=1)
@@ -713,11 +751,11 @@ def extract_roi_features(bgr_roi):
 def detect_objects_in_image(
     img_bgr,
     model_bundle,
-    conf_thresh_fd=0.78,
-    conf_thresh_ak=0.72,
-    conf_thresh_man=0.75,
+    conf_thresh_fd=0.80,
+    conf_thresh_ak=0.75,
+    conf_thresh_man=0.84,
     nms_iou=0.32,
-    max_scan_dim=384,
+    max_scan_dim=576,
 ):
     """
     Ultra-Fast Single-Pass 3-Class ML Inference (~22-50 ms on CPU!):
@@ -734,10 +772,7 @@ def detect_objects_in_image(
     for box in proposals:
         x1, y1, x2, y2 = box
         roi = img_bgr[y1:y2, x1:x2]
-        if roi.shape[0] < 14 or roi.shape[1] < 14:
-            continue
-        tiny = cv2.resize(roi, (32, 32), interpolation=cv2.INTER_NEAREST)
-        if float(compute_skin_mask(tiny).mean()) > 0.22:
+        if roi.shape[0] < 12 or roi.shape[1] < 12:
             continue
         feats.append(extract_roi_features(roi))
         valid_boxes.append(box)
@@ -756,24 +791,20 @@ def detect_objects_in_image(
         w_box, h_box = box[2] - box[0], box[3] - box[1]
         aspect = w_box / float(max(1, h_box))
 
-        # Direct physical invariants from already-computed 396-D feature vector (0.00 ms!)
-        red_total = float(fv[315])          # geom_vec[3]
-        skin_total = float(fv[323])         # geom_vec[11]
-        yellow_total = float(fv[325])       # geom_vec[13]
-        yellow_center = float(fv[326])      # geom_vec[14]
-        paper_inner = float(fv[328])        # geom_vec[16]
-        ink_inner = float(fv[329])          # geom_vec[17]
-
-        fg_area_frac = float(fv[346])       # topo_vec[0]
-        solidity = float(fv[347])           # topo_vec[1]
-        circularity = float(fv[348])        # topo_vec[2]
-        max_defect = float(fv[350])         # topo_vec[4]
-        minor_over_major = float(fv[352])   # topo_vec[6]
-        holes = float(fv[355]) * 3.0        # topo_vec[9]
-        glint_p90 = float(fv[357])          # topo_vec[11]
+        red_total = float(fv[315])
+        skin_total = float(fv[323])
+        yellow_total = float(fv[325])
+        paper_inner = float(fv[328])
+        ink_inner = float(fv[329])
+        fg_area_frac = float(fv[346])
+        solidity = float(fv[347])
+        circularity = float(fv[348])
+        minor_over_major = float(fv[352])
+        holes = float(fv[355]) * 3.0
+        glint_p90 = float(fv[357])
 
         if cid == 0 and conf >= conf_thresh_fd:
-            if red_total >= 0.22 and skin_total <= 0.22 and (0.38 <= aspect <= 2.1):
+            if red_total >= 0.22 and (0.35 <= aspect <= 2.2):
                 raw_dets.append({
                     "class_id": 0,
                     "class_name": CLASS_NAMES[0],
@@ -782,36 +813,33 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
         elif cid == 1 and conf >= conf_thresh_ak:
-            # Allow partially-occluded Allen key behind yellow sticker (kit_03 has yellow_center > 0.2, fg_area >= 0.02),
-            # while strictly rejecting empty yellow/white bags (fg_area_frac < 0.02) and straight matte zip-ties (minor_over_major < 0.085 & glint_p90 < 0.42)!
-            is_ziptie = (minor_over_major < 0.088 and glint_p90 < 0.45)
-            has_bent_tool = (
-                fg_area_frac >= 0.022
-                and solidity <= 0.78
-                and circularity <= 0.55
+            # Explicit guard against straight matte-black zip-ties; trust high-confidence ML (>=0.88) trained on 6,324 samples!
+            is_ziptie = (minor_over_major > 0.0 and minor_over_major < 0.085 and glint_p90 < 0.45)
+            high_conf_ml = (conf >= 0.88 and red_total <= 0.20 and not is_ziptie)
+            geom_verified = (
+                skin_total <= 0.28
+                and red_total <= 0.18
+                and not is_ziptie
+                and fg_area_frac >= 0.015
+                and solidity <= 0.82
+                and circularity <= 0.58
                 and holes < 1.5
-                and minor_over_major >= 0.085
-                and (max_defect >= 0.05 or (minor_over_major >= 0.11 and glint_p90 >= 0.50))
             )
-            if skin_total <= 0.16 and red_total <= 0.18 and not is_ziptie and has_bent_tool:
-                # Extra guard: if yellow sticker fills >45% of box, require strong metallic limbs outside sticker (fg_area_frac >= 0.04)
-                if yellow_total <= 0.45 or fg_area_frac >= 0.04:
-                    raw_dets.append({
-                        "class_id": 1,
-                        "class_name": CLASS_NAMES[1],
-                        "short_label": SHORT_LABELS[1],
-                        "confidence": conf,
-                        "bbox": box,
-                    })
+            if high_conf_ml or geom_verified:
+                raw_dets.append({
+                    "class_id": 1,
+                    "class_name": CLASS_NAMES[1],
+                    "short_label": SHORT_LABELS[1],
+                    "confidence": conf,
+                    "bbox": box,
+                })
         elif cid == 2 and conf >= conf_thresh_man:
-            # WIKA Manual MUST be a light paper sheet with genuine dark printed ink/typography (supports clipped edge aspect up to 3.8!)
             if (
-                skin_total <= 0.15
-                and red_total <= 0.15
+                red_total <= 0.15
                 and yellow_total <= 0.15
-                and paper_inner >= 0.28
-                and ink_inner >= 0.020
-                and (0.45 <= aspect <= 3.8)
+                and paper_inner >= 0.25
+                and ink_inner >= 0.018
+                and (0.42 <= aspect <= 3.8)
             ):
                 raw_dets.append({
                     "class_id": 2,

@@ -181,7 +181,7 @@ def main():
 
         # Mine proposals: if objs is empty (kit_07 empty white bag, kit_08 empty yellow bag, kit_09 loose zip-tie!),
         # EVERY single proposal is a high-value Hard Negative (Class 3)!
-        props = propose_regions(img, include_grid=True, max_scan_dim=384)
+        props = propose_regions(img, include_grid=True, max_scan_dim=576)
         for pbox in props:
             roi = img[pbox[1]:pbox[3], pbox[0]:pbox[2]]
             if not objs:
@@ -215,6 +215,14 @@ def main():
         k9[280:455, 185:605],  # loose black zip-tie alone
         k9[240:500, 150:640],  # loose black zip-tie wider crop
     ]
+    if "audit_02_full_table_5items.jpg" in audit_imgs:
+        a2 = audit_imgs["audit_02_full_table_5items.jpg"]
+        targeted_negs.extend([
+            a2[180:460, 0:68],     # left aluminum desk edge trim (false positive from audit_02!)
+            a2[200:360, 710:760],  # vertical black zip-tie above right bag
+            a2[365:440, 435:585],  # small overhead yellow CAUTION sticker alone
+            a2[360:435, 665:808],  # right overhead yellow CAUTION sticker alone
+        ])
     for hcrop in targeted_negs:
         for _ in range(28):
             aug_n = photometric_augment(hcrop, rng)
@@ -278,9 +286,11 @@ def main():
         neg_p = os.path.join(PROJECT_DIR, "outputs", neg_img_name)
         if os.path.exists(neg_p):
             nim = cv2.imread(neg_p)
-            for pb in propose_regions(nim, include_grid=True, max_scan_dim=384):
+            for pb in propose_regions(nim, include_grid=True, max_scan_dim=576):
                 crop = nim[pb[1]:pb[3], pb[0]:pb[2]]
                 X_list.append(extract_roi_features(crop))
+                y_list.append(3)
+                X_list.append(extract_roi_features(photometric_augment(crop, rng)))
                 y_list.append(3)
 
     X = np.vstack(X_list).astype(np.float32)

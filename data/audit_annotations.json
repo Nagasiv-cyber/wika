@@ -2,5 +2,12 @@
   "audit_01_manual_and_allen.jpg": [
     {"class_id": 1, "label": "allen_key", "bbox": [452, 2, 652, 332]},
     {"class_id": 2, "label": "manual", "bbox": [280, 388, 885, 563]}
+  ],
+  "audit_02_full_table_5items.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [172, 134, 396, 444]},
+    {"class_id": 2, "label": "manual", "bbox": [462, 62, 608, 245]},
+    {"class_id": 1, "label": "allen_key", "bbox": [652, 98, 698, 276]},
+    {"class_id": 1, "label": "allen_key", "bbox": [420, 434, 616, 512]},
+    {"class_id": 1, "label": "allen_key", "bbox": [642, 422, 818, 505]}
   ]
 }

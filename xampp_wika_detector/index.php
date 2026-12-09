@@ -243,7 +243,7 @@ async function toggleWebcam() {
   const loop = async () => {
     if (!camActive) return;
     if (video.videoWidth > 0) {
-      const sc = Math.min(1.0, 384.0 / video.videoWidth);
+      const sc = Math.min(1.0, 640.0 / video.videoWidth);
       sendCanvas.width = Math.round(video.videoWidth * sc);
       sendCanvas.height = Math.round(video.videoHeight * sc);
       sendCanvas.getContext('2d').drawImage(video, 0, 0, sendCanvas.width, sendCanvas.height);
