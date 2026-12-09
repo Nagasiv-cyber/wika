@@ -1264,9 +1264,9 @@ def detect_objects_in_image(
                 })
 
         # Class 4: WIKA Manual Booklet (loose on desk OR folded/tucked inside packed shipping bag!)
-        elif cid == 4 and conf >= (conf_thresh_man * 0.68 if paper_total >= 0.45 and ink_inner >= 0.06 else conf_thresh_man):
-            y_lim = 0.36 if conf >= 0.84 else 0.16
-            z_lim = 0.68 if conf >= 0.84 else 0.30
+        elif cid == 4 and conf >= (conf_thresh_man * 0.66 if paper_total >= 0.42 and ink_inner >= 0.05 else conf_thresh_man):
+            y_lim = 0.36 if conf >= 0.62 else 0.16
+            z_lim = 0.68 if conf >= 0.62 else 0.30
             if (
                 red_total <= 0.15
                 and yellow_total <= y_lim

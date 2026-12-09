@@ -1,6 +1,6 @@
 <?php
 /**
- * XAMPP Apache + MySQL Dashboard for WIKA 6-Class ML Inspection System (v6)
+ * XAMPP Apache + MySQL Dashboard for WIKA Full-Set QC Approval, Red/Green Light & Screenshot System (v7)
  * Access via: http://localhost:8080/xampp_wika_detector/
  */
 ?>
@@ -9,7 +9,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WIKA 6-Class ML &amp; Front-Plate Portal — XAMPP Apache + MySQL</title>
+<title>WIKA Full-Set QC Approval &amp; Red/Green Traffic-Light Portal — XAMPP</title>
 <style>
   :root {
     --bg: #0f172a; --card: #1e293b; --border: #334155;
@@ -18,36 +18,82 @@
     --blue: #3b82f6; --red: #ef4444;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
-  .topbar { max-width: 1360px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-  h1 { margin: 0; font-size: 1.35rem; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+  .topbar { max-width: 1400px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  h1 { margin: 0; font-size: 1.34rem; }
   .pills { display: flex; gap: 10px; flex-wrap: wrap; }
-  .pill { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: #334155; }
+  .pill { padding: 6px 12px; border-radius: 999px; font-size: 0.81rem; font-weight: 600; background: #334155; }
   .pill.ok { background: #15803d; }
   .pill.err { background: #b91c1c; }
-  .layout { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 365px 1fr; gap: 18px; }
+  .layout { max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: 360px 1fr; gap: 18px; }
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
-  h2 { margin-top: 0; font-size: 1.04rem; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  h2 { margin-top: 0; font-size: 1.02rem; }
   button { background: var(--blue); color: white; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; width: 100%; margin-bottom: 8px; }
   button.cam-active { background: var(--red); }
-  .dropzone { border: 2px dashed #475569; border-radius: 10px; padding: 18px 12px; text-align: center; cursor: pointer; margin-bottom: 12px; }
-  label { display: block; font-size: 0.82rem; color: var(--muted); margin: 9px 0 3px; }
+  button.next-btn { background: #059669; }
+  button.secondary { background: #334155; }
+  .dropzone { border: 2px dashed #475569; border-radius: 10px; padding: 16px 12px; text-align: center; cursor: pointer; margin-bottom: 12px; }
+  label { display: block; font-size: 0.81rem; color: var(--muted); margin: 8px 0 3px; }
   input[type=range] { width: 100%; }
-  .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 14px; }
-  .kpi { background: #0f172a; border-radius: 10px; padding: 9px 6px; text-align: center; border-bottom: 3px solid var(--green); }
+
+  /* Industrial Red / Green Traffic Light + Approved Sets Counter */
+  .qc-beacon {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
+    padding: 14px 18px; border-radius: 12px; margin-bottom: 14px;
+    border: 2px solid #ef4444; background: rgba(239, 68, 68, 0.14); transition: 0.22s;
+  }
+  .qc-beacon.green {
+    border-color: #22c55e; background: rgba(34, 197, 94, 0.18);
+  }
+  .traffic-housing {
+    display: flex; align-items: center; gap: 10px; background: #090d16;
+    padding: 8px 13px; border-radius: 999px; border: 1px solid #334155;
+  }
+  .lamp { width: 34px; height: 34px; border-radius: 50%; background: #27303f; transition: 0.2s; }
+  .lamp.red.on { background: #ef4444; box-shadow: 0 0 26px #ef4444, 0 0 8px #fca5a5 inset; }
+  .lamp.green.on { background: #22c55e; box-shadow: 0 0 28px #22c55e, 0 0 8px #bbf7d0 inset; }
+  .set-counter-box {
+    background: #090d16; border: 1px solid #334155; border-radius: 10px;
+    padding: 8px 18px; text-align: center; min-width: 142px;
+  }
+  .set-counter-box .big { font-size: 2.0rem; font-weight: 900; color: #4ade80; line-height: 1.05; }
+  .set-counter-box .sub { font-size: 0.72rem; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+
+  .req-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+  .req-pill {
+    padding: 4px 10px; border-radius: 999px; font-size: 0.77rem; font-weight: 700;
+    background: rgba(239,68,68,0.22); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45);
+  }
+  .req-pill.ok {
+    background: rgba(34,197,94,0.22); color: #86efac; border-color: rgba(34,197,94,0.45);
+  }
+
+  .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .kpi { background: #0f172a; border-radius: 10px; padding: 8px 6px; text-align: center; border-bottom: 3px solid var(--green); }
   .kpi.pl  { border-bottom-color: var(--teal); }
   .kpi.akc { border-bottom-color: var(--amber); }
   .kpi.akb { border-bottom-color: var(--rose); }
   .kpi.oc  { border-bottom-color: var(--purple); }
   .kpi.mn  { border-bottom-color: var(--cyan); }
-  .kpi .num { font-size: 1.4rem; font-weight: 700; }
-  .viewer { background: #090d16; border-radius: 10px; min-height: 430px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .kpi .num { font-size: 1.32rem; font-weight: 700; }
+
+  .viewer {
+    background: #090d16; border-radius: 10px; min-height: 420px; display: flex; align-items: center;
+    justify-content: center; overflow: hidden; border: 3px solid #ef4444; transition: 0.2s;
+  }
+  .viewer.green { border-color: #22c55e; box-shadow: 0 0 26px rgba(34,197,94,0.24); }
   .stage { position: relative; display: inline-block; max-width: 100%; }
-  #webcamVideo, #resultImg { max-width: 100%; max-height: 540px; display: none; border-radius: 8px; }
+  #webcamVideo, #resultImg { max-width: 100%; max-height: 520px; display: none; border-radius: 6px; }
   #overlayCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
-  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.84rem; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+
+  .shots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 12px; margin-top: 10px; }
+  .shot-card { background: #0f172a; border: 1px solid #15803d; border-radius: 10px; overflow: hidden; }
+  .shot-card img { width: 100%; height: 135px; object-fit: cover; display: block; cursor: pointer; }
+  .shot-meta { padding: 7px 10px; font-size: 0.76rem; display: flex; justify-content: space-between; align-items: center; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.83rem; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); }
   a { color: #60a5fa; text-decoration: none; }
 </style>
@@ -55,31 +101,29 @@
 <body>
 <div class="topbar">
   <div>
-    <h1>WIKA 6-Class Packed Kit &amp; Front-Plate Portal (v6) — XAMPP</h1>
+    <h1>WIKA Full-Set QC Approval, Red/Green Traffic Light &amp; Auto-Screenshot Portal (v7)</h1>
     <div style="font-size:0.82rem;color:#94a3b8">
-      Detects: <b style="color:#4ade80">Flow Detector (With/No Plate)</b> &bull;
-      <b style="color:#2dd4bf">Front Plate</b> &bull;
-      <b style="color:#fbbf24">Allen Key (With Cover)</b> &bull;
-      <b style="color:#fb7185">Allen Key (Without Cover)</b> &bull;
-      <b style="color:#c084fc">Only Cover</b> &bull;
-      <b style="color:#38bdf8">Manual</b>
+      Full Set = <b style="color:#4ade80">Flow Detector + Front Plate</b> +
+      <b style="color:#fbbf24">Allen Key (With Cover)</b> +
+      <b style="color:#38bdf8">WIKA Manual</b> &rarr; Auto-Screenshot + <b style="color:#4ade80">GREEN LIGHT</b> + Approved Count +1
     </div>
   </div>
   <div class="pills">
     <span id="mlPill" class="pill" style="cursor:pointer" onclick="autoStartML()">Python ML (:8098): Checking...</span>
     <span id="dbPill" class="pill">XAMPP MySQL (:3306): Checking...</span>
     <a href="/wika-flowswitch-dashboard/" target="_blank" class="pill" style="color:white;background:#2563eb">Flowswitch Dashboard &rarr;</a>
-    <a href="/phpmyadmin/index.php?route=/sql&db=wika_ml_db&table=detection_logs" target="_blank" class="pill" style="color:white">phpMyAdmin &rarr;</a>
+    <a href="/phpmyadmin/index.php?route=/sql&db=wika_ml_db&table=approved_sets" target="_blank" class="pill" style="color:white">phpMyAdmin (Approved Sets) &rarr;</a>
   </div>
 </div>
 
 <div class="layout">
   <div class="card">
-    <h2>Inspection Controls</h2>
-    <button id="camBtn" onclick="toggleWebcam()">Start 60 FPS Live Webcam</button>
+    <h2>QC Set Controls</h2>
+    <button id="camBtn" onclick="toggleWebcam()">Start Live QC Set Camera</button>
+    <button class="next-btn" onclick="armNextSet()">&rarr; Arm / Inspect Next Set</button>
     <div class="dropzone" onclick="document.getElementById('fileInput').click()">
-      <strong>Upload / Drop Packed or Kit Photo</strong><br>
-      <span style="font-size:0.78rem;color:#94a3b8">Checks Front Plate, Cover State, Allen Key &amp; Manual</span>
+      <strong>Upload / Drop Full-Set Photo</strong><br>
+      <span style="font-size:0.77rem;color:#94a3b8">Checks Red/Green Set Approval &amp; saves screenshot</span>
       <input type="file" id="fileInput" accept="image/*" style="display:none">
     </div>
 
@@ -90,22 +134,52 @@
     <label>WIKA Manual Threshold: <span id="mnVal">74%</span></label>
     <input type="range" id="mnConf" min="40" max="98" value="74" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
 
-    <div class="kpis">
-      <div class="kpi"><div class="num" id="fdCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Flow Detector</div></div>
-      <div class="kpi pl"><div class="num" id="plateCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Front Plate Verified</div></div>
-      <div class="kpi akc"><div class="num" id="akCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (With Cover)</div></div>
-      <div class="kpi akb"><div class="num" id="akBareCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Allen Key (Without Cover)</div></div>
-      <div class="kpi oc"><div class="num" id="onlyCovCount">0</div><div style="font-size:0.73rem;color:#94a3b8">Only Cover (Empty)</div></div>
-      <div class="kpi mn"><div class="num" id="mnCount">0</div><div style="font-size:0.73rem;color:#94a3b8">WIKA Manual</div></div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="secondary" style="margin:0" onclick="window.open(ML_API + '/api/records/csv')">Export CSV</button>
+      <button class="secondary" style="margin:0;background:#7f1d1d" onclick="resetSetCounter()">Reset Count</button>
     </div>
-    <div id="perfStats" style="font-size:0.83rem;color:#94a3b8;margin-top:12px">Ready.</div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="num" id="fdCount">0</div><div style="font-size:0.72rem;color:#94a3b8">Flow Detector</div></div>
+      <div class="kpi pl"><div class="num" id="plateCount">0</div><div style="font-size:0.72rem;color:#94a3b8">Front Plate</div></div>
+      <div class="kpi akc"><div class="num" id="akCovCount">0</div><div style="font-size:0.72rem;color:#94a3b8">Allen (With Cover)</div></div>
+      <div class="kpi akb"><div class="num" id="akBareCount">0</div><div style="font-size:0.72rem;color:#94a3b8">Allen (No Cover)</div></div>
+      <div class="kpi oc"><div class="num" id="onlyCovCount">0</div><div style="font-size:0.72rem;color:#94a3b8">Only Cover (Empty)</div></div>
+      <div class="kpi mn"><div class="num" id="mnCount">0</div><div style="font-size:0.72rem;color:#94a3b8">WIKA Manual</div></div>
+    </div>
   </div>
 
   <div style="display:flex;flex-direction:column;gap:18px">
     <div class="card">
-      <h2>Live Vision Feed</h2>
-      <div class="viewer">
-        <div id="placeholder" style="color:#64748b;padding:24px">Start Live Webcam or upload an image</div>
+      <!-- RED / GREEN TRAFFIC LIGHT + APPROVED SETS COUNTER -->
+      <div class="qc-beacon" id="qcBeacon">
+        <div class="traffic-housing">
+          <div class="lamp red on" id="redLamp" title="RED: Missing Part — Do Not Pack!"></div>
+          <div class="lamp green" id="greenLamp" title="GREEN: Full Set Approved!"></div>
+        </div>
+        <div>
+          <div id="qcHeadline" style="font-size:1.06rem;font-weight:800;color:#fca5a5">
+            🔴 RED LIGHT — WAITING FOR COMPLETE SET (Flow Detector + Plate + Allen in Cover + Manual)
+          </div>
+          <div class="req-pills">
+            <span class="req-pill" id="pillFD">✗ Flow Detector</span>
+            <span class="req-pill" id="pillPL">✗ Front Plate</span>
+            <span class="req-pill" id="pillAK">✗ Allen Key (With Cover)</span>
+            <span class="req-pill" id="pillMN">✗ WIKA Manual</span>
+          </div>
+          <div id="perfStats" style="font-size:0.79rem;color:#94a3b8;margin-top:5px">Ready.</div>
+        </div>
+        <div class="set-counter-box">
+          <div class="big" id="approvedSetsNum">0</div>
+          <div class="sub">Approved Sets</div>
+        </div>
+      </div>
+
+      <div class="viewer" id="viewerBox">
+        <div id="placeholder" style="color:#64748b;padding:24px;text-align:center">
+          Start <b>Live QC Set Camera</b> or upload a set photo.<br>
+          <span style="font-size:0.82rem">Holds <b style="color:#f87171">RED</b> and flags missing parts until all 3 parts + Front Plate are present, then shows <b style="color:#4ade80">GREEN</b> &amp; captures screenshot!</span>
+        </div>
         <div class="stage">
           <video id="webcamVideo" autoplay playsinline muted></video>
           <img id="resultImg" alt="Detection result">
@@ -115,7 +189,17 @@
     </div>
 
     <div class="card">
-      <h2>XAMPP MySQL Live Detection Log (`wika_ml_db.detection_logs`)</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2 style="margin:0">Approved Set Screenshots (`wika_ml_db.approved_sets` — <span id="archCount">0</span> approved)</h2>
+        <span style="font-size:0.78rem;color:#94a3b8">Click any screenshot to view full QC proof</span>
+      </div>
+      <div class="shots-grid" id="shotsGrid">
+        <div style="color:#64748b;font-size:0.85rem">No sets approved yet.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>XAMPP MySQL Part Detection Log (`wika_ml_db.detection_logs`)</h2>
       <table>
         <thead><tr><th>ID</th><th>Timestamp</th><th>Source</th><th>Detected Object</th><th>Confidence</th><th>Bounding Box</th></tr></thead>
         <tbody id="sqlRows"><tr><td colspan="6" style="color:#64748b">Loading MySQL records...</td></tr></tbody>
@@ -133,6 +217,92 @@ const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: 
 const BG_COLS     = {0: '#15803d', 1: '#b45309', 2: '#be123c', 3: '#7e22ce', 4: '#0369a1', 5: '#0f766e'};
 const TEXT_COLS   = {0: '#4ade80', 1: '#fbbf24', 2: '#fb7185', 3: '#c084fc', 4: '#38bdf8', 5: '#2dd4bf'};
 
+function playApprovalChime() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [587.33, 880.0].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = freq;
+      osc.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime + i * 0.11;
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.start(t); osc.stop(t + 0.23);
+    });
+  } catch (e) {}
+}
+
+function setPill(id, ok, label) {
+  const el = document.getElementById(id);
+  el.className = ok ? 'req-pill ok' : 'req-pill';
+  el.textContent = (ok ? '✓ ' : '✗ ') + label;
+}
+
+async function applyQcStatusUI(qc, sourceMode) {
+  if (!qc) return;
+  const isGreen = (qc.light === 'GREEN');
+  document.getElementById('qcBeacon').className = isGreen ? 'qc-beacon green' : 'qc-beacon';
+  document.getElementById('viewerBox').className = isGreen ? 'viewer green' : 'viewer';
+  document.getElementById('redLamp').className = isGreen ? 'lamp red' : 'lamp red on';
+  document.getElementById('greenLamp').className = isGreen ? 'lamp green on' : 'lamp green';
+
+  const hl = document.getElementById('qcHeadline');
+  hl.textContent = (isGreen ? '🟢 GREEN LIGHT — ' : '🔴 RED LIGHT — ') + qc.status_message;
+  hl.style.color = isGreen ? '#4ade80' : '#fca5a5';
+
+  document.getElementById('approvedSetsNum').textContent = qc.approved_count;
+  setPill('pillFD', qc.checks.flow_detector, 'Flow Detector');
+  setPill('pillPL', qc.checks.front_plate, 'Front Plate');
+  setPill('pillAK', qc.checks.allen_with_cover, 'Allen Key (With Cover)');
+  setPill('pillMN', qc.checks.manual, 'WIKA Manual');
+
+  if (qc.newly_approved && qc.approved_set) {
+    playApprovalChime();
+    try {
+      await fetch('api_log.php', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          action: 'log_approved_set',
+          set_code: qc.approved_set.set_code,
+          source: sourceMode || 'live_webcam',
+          screenshot_file: qc.approved_set.screenshot_file,
+          screenshot_b64: qc.approved_set.screenshot_b64,
+          items_verified: qc.approved_set.items_verified
+        })
+      });
+    } catch (e) {}
+    checkStatusAndLoadLogs();
+  }
+}
+
+async function armNextSet() {
+  try {
+    const r = await fetch(ML_API + '/api/qc/next_set', { method: 'POST' });
+    const d = await r.json();
+    applyQcStatusUI({
+      light: 'RED',
+      approved_count: d.approved_count,
+      checks: {flow_detector: false, front_plate: false, allen_with_cover: false, manual: false},
+      status_message: `Armed for ${d.next_set_code} — place Flow Detector (With Plate), Allen Key (With Cover) & Manual`
+    });
+  } catch (e) {}
+}
+
+async function resetSetCounter() {
+  if (!confirm('Reset Approved Sets counter and MySQL approved_sets archive?')) return;
+  try { await fetch(ML_API + '/api/qc/reset_sets', { method: 'POST' }); } catch (e) {}
+  try {
+    await fetch('api_log.php', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'reset_approved_sets' })
+    });
+  } catch (e) {}
+  checkStatusAndLoadLogs();
+  armNextSet();
+}
+
 let autoStartAttempted = false;
 async function autoStartML() {
   const p = document.getElementById('mlPill');
@@ -144,11 +314,12 @@ async function autoStartML() {
 }
 
 async function checkStatusAndLoadLogs() {
+  let mlSets = null;
   try {
-    const r = await fetch(ML_API + '/api/health');
-    const d = await r.json();
+    const r = await fetch(ML_API + '/api/approved_sets');
+    mlSets = await r.json();
     const p = document.getElementById('mlPill');
-    p.textContent = 'Python ML (:8098): Online (' + d.engine + ')';
+    p.textContent = 'Python ML (:8098): Online (v7 QC Set Engine)';
     p.className = 'pill ok';
   } catch (e) {
     const p = document.getElementById('mlPill');
@@ -173,6 +344,25 @@ async function checkStatusAndLoadLogs() {
       document.getElementById('akBareCount').textContent = d.counts.ak_bare || 0;
       document.getElementById('onlyCovCount').textContent = d.counts.only_cov || 0;
       document.getElementById('mnCount').textContent = d.counts.mn || 0;
+
+      const setsList = (d.approved_sets && d.approved_sets.length > 0) ? d.approved_sets : ((mlSets && mlSets.approved_sets) || []);
+      const totalApproved = Math.max(d.approved_count || 0, (mlSets && mlSets.approved_count) || 0);
+      document.getElementById('approvedSetsNum').textContent = totalApproved;
+      document.getElementById('archCount').textContent = totalApproved;
+
+      const grid = document.getElementById('shotsGrid');
+      if (setsList.length === 0) {
+        grid.innerHTML = '<div style="color:#64748b;font-size:0.85rem">No sets approved yet — show Flow Detector (With Plate) + Allen Key (With Cover) + Manual.</div>';
+      } else {
+        grid.innerHTML = setsList.map(s => {
+          const url = ML_API + '/api/approved_sets/image/' + encodeURIComponent(s.screenshot_file);
+          return `<div class="shot-card">
+            <a href="${url}" target="_blank"><img src="${url}" alt="${s.set_code}"></a>
+            <div class="shot-meta"><b style="color:#4ade80">✓ ${s.set_code}</b><span style="color:#94a3b8">${s.approved_at}</span></div>
+          </div>`;
+        }).join('');
+      }
+
       const tb = document.getElementById('sqlRows');
       if (d.logs.length === 0) {
         tb.innerHTML = '<tr><td colspan="6" style="color:#64748b">No detections logged yet.</td></tr>';
@@ -202,33 +392,37 @@ async function logToMySQL(source, detections) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ source, detections })
   });
-  checkStatusAndLoadLogs();
 }
 
-function drawOverlay(videoEl, detections, ms) {
+function drawOverlay(videoEl, detections, ms, qc) {
   const c = document.getElementById('overlayCanvas');
   const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   if (!vw || !vh) return;
   if (c.width !== vw || c.height !== vh) { c.width = vw; c.height = vh; }
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
-  ctx.fillStyle = 'rgba(15,23,42,0.84)';
-  ctx.fillRect(10, 10, 355, 34);
-  ctx.fillStyle = '#34d399';
+
+  const isGreen = qc && qc.light === 'GREEN';
+  ctx.fillStyle = isGreen ? 'rgba(20,83,45,0.88)' : 'rgba(127,29,29,0.88)';
+  ctx.fillRect(10, 10, Math.min(vw - 20, 580), 36);
+  ctx.fillStyle = isGreen ? '#4ade80' : '#fca5a5';
   ctx.font = 'bold 14px Segoe UI, sans-serif';
-  ctx.fillText(`XAMPP v6 Live | ML: ${ms} ms | Targets: ${detections.length}`, 18, 32);
+  const hud = isGreen
+    ? `GREEN — ${qc.active_set_code} APPROVED! (Approved Sets: ${qc.approved_count})`
+    : `RED — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Verify Full Set'}`;
+  ctx.fillText(hud, 18, 33);
 
   detections.forEach(d => {
     const [x1, y1, x2, y2] = d.bbox;
     const isNoPlate = (d.class_id === 0 && d.plate_status === 'no_plate');
-    ctx.strokeStyle = isNoPlate ? '#eab308' : (STROKE_COLS[d.class_id] || '#22c55e');
+    ctx.strokeStyle = isNoPlate ? '#ef4444' : (STROKE_COLS[d.class_id] || '#22c55e');
     ctx.lineWidth = 4;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
     const lbl = `${d.short_label}: ${(d.confidence*100).toFixed(1)}%`;
     ctx.font = 'bold 14px Segoe UI, sans-serif';
     const tw = ctx.measureText(lbl).width;
     const ty = (d.class_id === 5) ? Math.min(vh - 26, y2 + 4) : Math.max(0, y1 - 27);
-    ctx.fillStyle = isNoPlate ? '#a16207' : (BG_COLS[d.class_id] || '#15803d');
+    ctx.fillStyle = isNoPlate ? '#991b1b' : (BG_COLS[d.class_id] || '#15803d');
     ctx.fillRect(x1, ty, tw + 16, 25);
     ctx.fillStyle = '#fff';
     ctx.fillText(lbl, x1 + 8, ty + 17);
@@ -244,7 +438,7 @@ async function toggleWebcam() {
     video.style.display = 'none';
     document.getElementById('overlayCanvas').style.display = 'none';
     document.getElementById('placeholder').style.display = 'block';
-    btn.textContent = 'Start 60 FPS Live Webcam';
+    btn.textContent = 'Start Live QC Set Camera';
     btn.classList.remove('cam-active');
     return;
   }
@@ -255,7 +449,7 @@ async function toggleWebcam() {
   document.getElementById('resultImg').style.display = 'none';
   video.style.display = 'block';
   document.getElementById('overlayCanvas').style.display = 'block';
-  btn.textContent = 'Stop Live Webcam';
+  btn.textContent = 'Stop Live Camera';
   btn.classList.add('cam-active');
 
   const loop = async () => {
@@ -275,7 +469,7 @@ async function toggleWebcam() {
           body: JSON.stringify({
             image_b64: b64, orig_w: video.videoWidth, orig_h: video.videoHeight,
             conf_fd: fdThr,
-            conf_plate: Math.max(0.60, fdThr - 0.05),
+            conf_plate: Math.max(0.60, fdThr - 0.08),
             conf_ak: akThr,
             conf_cover: akThr,
             conf_man: document.getElementById('mnConf').value / 100.0,
@@ -284,7 +478,8 @@ async function toggleWebcam() {
         });
         const out = await res.json();
         if (camActive) {
-          drawOverlay(video, out.detections || [], out.inference_ms);
+          drawOverlay(video, out.detections || [], out.inference_ms, out.qc_set);
+          await applyQcStatusUI(out.qc_set, 'live_webcam');
           document.getElementById('perfStats').textContent = `ML Latency: ${out.inference_ms} ms | Targets: ${(out.detections||[]).length}`;
           logToMySQL('live_webcam', out.detections);
         }
@@ -310,7 +505,7 @@ document.getElementById('fileInput').addEventListener('change', e => {
       body: JSON.stringify({
         image_b64: b64, source: f.name,
         conf_fd: fdThr,
-        conf_plate: Math.max(0.60, fdThr - 0.05),
+        conf_plate: Math.max(0.60, fdThr - 0.08),
         conf_ak: akThr,
         conf_cover: akThr,
         conf_man: document.getElementById('mnConf').value / 100.0
@@ -322,6 +517,7 @@ document.getElementById('fileInput').addEventListener('change', e => {
       img.src = 'data:image/jpeg;base64,' + out.annotated_b64;
       img.style.display = 'block';
       document.getElementById('placeholder').style.display = 'none';
+      await applyQcStatusUI(out.qc_set, 'upload:' + f.name);
       document.getElementById('perfStats').textContent = `Photo analyzed in ${out.inference_ms} ms (${out.detections.length} objects)`;
       logToMySQL('upload:' + f.name, out.detections);
     }

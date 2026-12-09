@@ -1,7 +1,7 @@
 <?php
 /**
- * XAMPP MySQL / MariaDB Auto-Setup Connection (db_config.php)
- * Default XAMPP credentials: host = 127.0.0.1, user = root, password = ""
+ * XAMPP MySQL / MariaDB Auto-Setup Connection (db_config.php) — v7 QC Set-Approval Edition
+ * Creates `detection_logs` AND `approved_sets` tables automatically in `wika_ml_db`.
  */
 $DB_HOST = "127.0.0.1";
 $DB_PORT = 3306;
@@ -26,6 +26,16 @@ function get_db_connection() {
             `class_id` TINYINT NOT NULL,
             `confidence` DECIMAL(6,4) NOT NULL,
             `bbox_xyxy` VARCHAR(64) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ");
+    $mysqli->query("
+        CREATE TABLE IF NOT EXISTS `approved_sets` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `set_code` VARCHAR(32) NOT NULL,
+            `approved_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `source_mode` VARCHAR(64) NOT NULL,
+            `screenshot_file` VARCHAR(160) NOT NULL,
+            `items_verified` VARCHAR(255) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     ");
     return [$mysqli, null];
