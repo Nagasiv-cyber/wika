@@ -239,27 +239,28 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
     b_ch = img_bgr[:, :, 0].astype(np.int16)
     r_ch = img_bgr[:, :, 2].astype(np.int16)
 
-    # Cool-white paper vs warm wood table (paper has B >= R - 12 and low S < 42, high V > 155)
-    paper = ((S < 44) & (V > 155) & ((b_ch - r_ch) >= -12)).astype(np.uint8) * 255
+    # Cool-white paper vs warm wood table (webcam-calibrated: V > 130, S < 48, B - R >= -8)
+    paper = ((S < 48) & (V > 130) & ((b_ch - r_ch) >= -8)).astype(np.uint8) * 255
     paper_closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
     paper_closed = cv2.morphologyEx(paper_closed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
 
-    # Dark printed ink / bars / diagram mask (excluding yellow sticker text)
+    # Dark printed ink / bars / diagram mask (webcam-blur tolerant: bh_ink > 18)
     ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv), np.ones((7, 7), np.uint8))
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
-    ink = ((bh_ink > 32) & (S < 70) & (ymask_dil == 0)).astype(np.uint8) * 255
+    ink = ((bh_ink > 18) & (S < 75) & (ymask_dil == 0)).astype(np.uint8) * 255
 
     nl, _, stats, _ = cv2.connectedComponentsWithStats(paper_closed)
     for i in range(1, nl):
         x, y, bw, bh, area = stats[i]
-        if bw < 35 or bh < 40 or area < 1400:
+        if bw < 35 or bh < 35 or area < 1300:
             continue
         aspect = bw / float(bh)
-        # Manual booklet can be portrait (0.60..0.95) or rotated landscape (1.05..1.65)
-        if 0.50 <= aspect <= 1.75:
-            # Must contain genuine printed ink inside (rejects blank white sticker backs & plain walls!)
-            ink_inside = float((ink[y+4:max(y+5, y+bh-4), x+4:max(x+5, x+bw-4)] > 0).mean())
-            if ink_inside >= 0.025:
+        # Allow wider aspect up to 3.8 when a landscape manual is partially clipped at top/bottom webcam edge
+        touches_v_edge = (y <= 4) or ((y + bh) >= (h - 4))
+        max_asp = 3.8 if touches_v_edge else 2.1
+        if 0.45 <= aspect <= max_asp:
+            ink_inside = float((ink[y+3:max(y+4, y+bh-3), x+3:max(x+4, x+bw-3)] > 0).mean())
+            if ink_inside >= 0.020:
                 proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
 
     # Fallback: if lighting makes paper warmer, group dense printed ink on light surface and expand to page edges
@@ -303,17 +304,25 @@ def _propose_allen_key_regions(img_bgr, gray, hsv, lab):
         ry_med = int(np.percentile(red_ys, 25))
         zipper_y = ry_med
 
-    # --- Cue A: Two-pass Black-Hat Dark-Steel (tight!) + Chrome Specular (for bright ceiling reflections!) ---
+    # --- Cue A: Three-pass Black-Hat Dark-Steel + Webcam Soft-Specular Chrome Mask ---
     k_bh = max(13, int(23 * sf) | 1)
     kern_bh = np.ones((k_bh, k_bh), np.uint8)
     bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kern_bh)
     th = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kern_bh)
     chrome_spec = (th > 42) & (V > 205) & (S < 28)
 
+    # Exclude large solid paper manual regions so webcam soft-metallic threshold doesn't pick up paper margins
+    b_ch_a, r_ch_a = img_bgr[:, :, 0].astype(np.int16), img_bgr[:, :, 2].astype(np.int16)
+    raw_paper = ((S < 46) & (V > 132) & ((b_ch_a - r_ch_a) >= -6)).astype(np.uint8) * 255
+    raw_paper = cv2.morphologyEx(raw_paper, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))
+    raw_paper = cv2.dilate(raw_paper, np.ones((7, 7), np.uint8))
+    webcam_silver = ((th > 15) & (V > 162) & (S < 28) & (raw_paper == 0)) | ((bh > 18) & (S < 65) & (raw_paper == 0))
+
     valid_metallic_boxes = []
     for pass_idx, raw_cond in enumerate([
         (bh > 32) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
         ((bh > 32) | chrome_spec) & (S < 95) & (ymask_dil == 0) & (rmask_dil == 0),
+        webcam_silver & (ymask_dil == 0) & (rmask_dil == 0),
     ]):
         steel = raw_cond.astype(np.uint8) * 255
         steel = cv2.morphologyEx(steel, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
@@ -458,7 +467,10 @@ def extract_allen_foreground_mask(patch_bgr, gray, hsv):
     else:
         blur_g = cv2.GaussianBlur(gray, (3, 3), 0)
         bh = cv2.morphologyEx(blur_g, cv2.MORPH_BLACKHAT, np.ones((15, 15), np.uint8))
-        mask = ((bh > 38) & (S < 90) & (ymask_dil == 0)).astype(np.uint8) * 255
+        th = cv2.morphologyEx(blur_g, cv2.MORPH_TOPHAT, np.ones((15, 15), np.uint8))
+        mask = (((bh > 32) | ((th > 18) & (V > 165) & (S < 28))) & (S < 90) & (ymask_dil == 0)).astype(np.uint8) * 255
+        if np.count_nonzero(mask) < 35:
+            mask = (((bh > 18) | ((th > 14) & (V > 158) & (S < 30))) & (S < 80) & (ymask_dil == 0)).astype(np.uint8) * 255
         if float((ymask_dil > 0).mean()) > 0.20 and np.count_nonzero(mask) > 25:
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((23, 23), np.uint8))
 
@@ -618,15 +630,15 @@ def extract_roi_features(bgr_roi):
     yellow_total = float(ymask.mean())
     yellow_center = float(ymask[12:52, 12:52].mean())
 
-    # WIKA Manual Booklet & Printed Typography Descriptors!
+    # WIKA Manual Booklet & Printed Typography Descriptors (webcam-blur tolerant!)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
     b_bgr, r_bgr = patch[:, :, 0].astype(np.int16), patch[:, :, 2].astype(np.int16)
-    cool_paper = ((S < 46) & (V > 150) & ((b_bgr - r_bgr) >= -12)).astype(np.float32)
+    cool_paper = ((S < 48) & (V > 130) & ((b_bgr - r_bgr) >= -8)).astype(np.float32)
     paper_total = float(cool_paper.mean())
     paper_inner = float(cool_paper[8:56, 8:56].mean())
 
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
-    ink_mask = ((bh_ink > 28) & (S < 70) & (ymask == 0)).astype(np.float32)
+    ink_mask = ((bh_ink > 17) & (S < 75) & (ymask == 0)).astype(np.float32)
     ink_inner = float(ink_mask[6:58, 6:58].mean())
     # Horizontal text-line stripe periodicity (row-mean std of ink inside page!)
     row_ink_profile = ink_mask[6:58, 6:58].mean(axis=1)
@@ -792,14 +804,14 @@ def detect_objects_in_image(
                         "bbox": box,
                     })
         elif cid == 2 and conf >= conf_thresh_man:
-            # WIKA Manual MUST be a light paper sheet with genuine dark printed ink/typography (rejects blank white sticker #7 & plain walls!)
+            # WIKA Manual MUST be a light paper sheet with genuine dark printed ink/typography (supports clipped edge aspect up to 3.8!)
             if (
                 skin_total <= 0.15
                 and red_total <= 0.15
                 and yellow_total <= 0.15
-                and paper_inner >= 0.30
-                and ink_inner >= 0.03
-                and (0.48 <= aspect <= 1.75)
+                and paper_inner >= 0.28
+                and ink_inner >= 0.020
+                and (0.45 <= aspect <= 3.8)
             ):
                 raw_dets.append({
                     "class_id": 2,

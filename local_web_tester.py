@@ -850,6 +850,11 @@ class DetectorHandler(BaseHTTPRequestHandler):
             clear_all_records()
             self._send_json({"cleared": True})
             return
+        if self.path == "/api/reload_model":
+            global MODEL_BUNDLE
+            MODEL_BUNDLE = load_or_rebuild_cloud_model()
+            self._send_json({"reloaded": True, "version": MODEL_BUNDLE.get("version")})
+            return
         if self.path == "/api/record_manual":
             n = insert_recorded_items(body.get("detections", []), body.get("source", "manual"), body.get("kit_session", "KIT-001"))
             self._send_json({"recorded": n})

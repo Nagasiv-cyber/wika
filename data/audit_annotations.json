@@ -1,0 +1,6 @@
+{
+  "audit_01_manual_and_allen.jpg": [
+    {"class_id": 1, "label": "allen_key", "bbox": [452, 2, 652, 332]},
+    {"class_id": 2, "label": "manual", "bbox": [280, 388, 885, 563]}
+  ]
+}

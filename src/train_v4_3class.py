@@ -51,6 +51,7 @@ from train_v3_calibrated import (
 RAW_DIR = os.path.join(PROJECT_DIR, "data", "raw_images")
 CALIB_DIR = os.path.join(PROJECT_DIR, "data", "calibration_queue")
 KIT_DIR = os.path.join(PROJECT_DIR, "data", "kit_images")
+AUDIT_DIR = os.path.join(PROJECT_DIR, "data", "audit_screenshots")
 SYNTH_DIR = os.path.join(PROJECT_DIR, "data", "synthetic_multi_object")
 ROI_DATA_DIR = os.path.join(PROJECT_DIR, "data", "ml_features")
 MODEL_DIR = os.path.join(PROJECT_DIR, "models")
@@ -98,6 +99,10 @@ def main():
     calib_imgs = {fn: cv2.imread(os.path.join(CALIB_DIR, fn)) for fn in calib_ann}
     kit_imgs = {fn: cv2.imread(os.path.join(KIT_DIR, fn)) for fn in kit_ann}
 
+    audit_ann_path = os.path.join(PROJECT_DIR, "data", "audit_annotations.json")
+    audit_ann = json.load(open(audit_ann_path, "r")) if os.path.exists(audit_ann_path) else {}
+    audit_imgs = {fn: cv2.imread(os.path.join(AUDIT_DIR, fn)) for fn in audit_ann if os.path.exists(os.path.join(AUDIT_DIR, fn))}
+
     all_scenes = []
     for fn, objs in raw_ann.items():
         all_scenes.append((fn, raw_imgs[fn], objs))
@@ -105,6 +110,8 @@ def main():
         all_scenes.append((fn, calib_imgs[fn], objs))
     for fn, objs in kit_ann.items():
         all_scenes.append((fn, kit_imgs[fn], objs))
+    for fn, im_a in audit_imgs.items():
+        all_scenes.append((fn, im_a, audit_ann[fn]))
 
     X_list, y_list = [], []
 
@@ -147,7 +154,7 @@ def main():
                     elif rng.random() < 0.30:
                         patch = add_plastic_glare_overlay(patch, rng)
                 elif cid == 2:
-                    # Manual can be held upright, upside down, tilted, or landscape!
+                    # Manual can be held upright, upside down, tilted, landscape, or half-clipped at webcam edge!
                     rot = int(rng.integers(0, 4))
                     if rot == 1:
                         patch = cv2.rotate(patch, cv2.ROTATE_90_CLOCKWISE)
@@ -155,8 +162,12 @@ def main():
                         patch = cv2.rotate(patch, cv2.ROTATE_180)
                     elif rot == 3:
                         patch = cv2.rotate(patch, cv2.ROTATE_90_COUNTERCLOCKWISE)
-                    # Simulate slight webcam tilt / motion blur on handheld manual
-                    if rng.random() < 0.4:
+                    # Simulate half-clipped manual entering top/bottom/side of webcam frame
+                    if rng.random() < 0.35 and patch.shape[0] > 60:
+                        patch = patch[:int(patch.shape[0] * rng.uniform(0.50, 0.80)), :]
+                    if rng.random() < 0.45:
+                        patch = cv2.GaussianBlur(patch, (5, 5), 1.4)  # realistic laptop webcam softness
+                    if rng.random() < 0.35:
                         ang = float(rng.uniform(-18.0, 18.0))
                         ph_c, pw_c = patch.shape[:2]
                         M_m = cv2.getRotationMatrix2D((pw_c/2, ph_c/2), ang, 1.0)
@@ -370,6 +381,14 @@ def main():
     cv2.imwrite(os.path.join(DET_V4_DIR, "v4_multi_03_full_3item_kit.jpg"), draw_dets_v4(kit_table, dets_full))
     dstr_full = ", ".join([f"{d['short_label']}({d['confidence']*100:.1f}%)" for d in dets_full])
     print(f"  [{'multi_03_full_3item_kit.jpg':39s}] {ms_full:5.1f} ms | GT=3 Det={len(dets_full)} -> {dstr_full}")
+    for fn, im_a in audit_imgs.items():
+        t0 = time.perf_counter()
+        dets_a, _ = detect_objects_in_image(im_a, bundle)
+        ms_a = (time.perf_counter() - t0) * 1000.0
+        cv2.imwrite(os.path.join(DET_V4_DIR, f"v4_{fn}"), draw_dets_v4(im_a, dets_a))
+        dstr_a = ", ".join([f"{d['short_label']}({d['confidence']*100:.1f}%)" for d in dets_a]) or "CLEAN"
+        print(f"  [AUDIT {fn:33s}] {ms_a:5.1f} ms | GT={len(audit_ann[fn])} Det={len(dets_a)} -> {dstr_a}")
+
     print(f"\n>>> Median End-to-End Frame Inference Latency: {np.median(all_latencies):.1f} ms (~{1000.0/np.median(all_latencies):.1f} FPS)! <<<")
 
 
