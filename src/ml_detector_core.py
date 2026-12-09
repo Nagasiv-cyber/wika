@@ -334,7 +334,7 @@ def _propose_allen_key_regions(img_bgr, gray, hsv, lab):
         webcam_overhead & (ymask_dil == 0) & (rmask_dil == 0),
     ]):
         steel = raw_cond.astype(np.uint8) * 255
-        if pass_idx < 2:
+        if pass_idx == 0:
             steel = cv2.morphologyEx(steel, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         steel = cv2.morphologyEx(steel, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         nl, labels, st, _ = cv2.connectedComponentsWithStats(steel)
@@ -342,6 +342,8 @@ def _propose_allen_key_regions(img_bgr, gray, hsv, lab):
         for i in range(1, nl):
             x, y, bw, bh_c, area = st[i]
             if max(bw, bh_c) < int(18 * sf) or area < int(24 * sf * sf):
+                continue
+            if (bw > 0.88 * w and bh_c > 0.88 * h) or area > int(0.30 * w * h):
                 continue
             # Reject outer frame/desk border trim strips hugging left/right camera edges
             if (x <= 4 or (x + bw) >= (w - 4)) and (bw / float(max(1, bh_c))) < 0.24:
@@ -376,7 +378,7 @@ def _propose_allen_key_regions(img_bgr, gray, hsv, lab):
             if (minor / major) >= 0.090 and major >= 42.0 * sf:
                 pad = max(3, int(6 * sf))
                 proposals.append(clip_box([x - pad, y - pad, x + bw + pad, y + bh_c + pad], w, h))
-                if pass_idx == 0:
+                if pass_idx in (0, 1):
                     proposals.append(clip_box([x - 1, y - 1, x + bw + 1, y + bh_c + 1], w, h))
 
     # Per-Yellow-Sticker Local Occlusion Bridging (merges fragments around EACH individual yellow sticker separately!)
