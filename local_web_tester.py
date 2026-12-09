@@ -361,10 +361,10 @@ def stamp_approved_set_screenshot(vis_primary, set_code, ts_str, vis_secondary=N
     cv2.circle(banner, (28, 28), 13, (80, 250, 120), -1)
     cv2.putText(
         banner,
-        f"QC APPROVED {set_code}  |  {ts_str}  |  Flow Detector (With Plate) + Allen Key (With Cover) + Manual",
-        (52, 34),
+        f"QC APPROVED {set_code} | {ts_str} | FD (With Plate) + Allen (With Cover) + Manual",
+        (48, 34),
         cv2.FONT_HERSHEY_SIMPLEX,
-        max(0.46, min(0.68, bw / 1450.0)),
+        max(0.42, min(0.58, bw / 1450.0)),
         (255, 255, 255),
         2,
         cv2.LINE_AA,

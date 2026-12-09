@@ -1219,7 +1219,7 @@ def detect_objects_in_image(
                     or (allen_pouch_score >= 0.44)
                     or (is_edge_clipped and bot_rh_excess >= 0.06 and allen_pouch_score >= 0.27)
                 )
-                if cid == 1 and has_allen_bar and conf >= conf_thresh_ak:
+                if cid == 1 and has_allen_bar and conf >= max(conf_thresh_ak, 0.78):
                     win_cid, win_conf = 1, max(conf, float(p[1]))
                 elif cid == 1 and has_allen_bar:
                     continue
