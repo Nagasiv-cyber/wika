@@ -1,0 +1,46 @@
+{
+  "multi_01_workbench_both.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        520,
+        35,
+        730,
+        325
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        74,
+        600,
+        608,
+        730
+      ]
+    }
+  ],
+  "multi_02_board_and_allen_key.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        300,
+        162,
+        386,
+        333
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        605,
+        430,
+        740,
+        790
+      ]
+    }
+  ]
+}

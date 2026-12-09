@@ -1,0 +1,384 @@
+{
+  "classifier_metrics": {
+    "Random Forest": {
+      "accuracy": 0.9985,
+      "macro_precision": 0.9993,
+      "macro_recall": 0.9966,
+      "macro_f1": 0.9979,
+      "cv5_f1_mean": 0.9922,
+      "cv5_f1_std": 0.0037,
+      "macro_roc_auc": 0.9999
+    },
+    "HistGradientBoosting": {
+      "accuracy": 0.9898,
+      "macro_precision": 0.9896,
+      "macro_recall": 0.9827,
+      "macro_f1": 0.9861,
+      "cv5_f1_mean": 0.9955,
+      "cv5_f1_std": 0.0029,
+      "macro_roc_auc": 0.9999
+    },
+    "MLP Neural Net": {
+      "accuracy": 0.9811,
+      "macro_precision": 0.9775,
+      "macro_recall": 0.9698,
+      "macro_f1": 0.9736,
+      "cv5_f1_mean": 0.9691,
+      "cv5_f1_std": 0.0132,
+      "macro_roc_auc": 0.9991
+    },
+    "Fine-Tuned Ensemble": {
+      "accuracy": 0.9956,
+      "macro_precision": 0.9952,
+      "macro_recall": 0.9925,
+      "macro_f1": 0.9938,
+      "cv5_f1_mean": 0.996,
+      "cv5_f1_std": 0.0027,
+      "macro_roc_auc": 0.9999
+    }
+  },
+  "detection_summary_iou50": {
+    "Fire Sprinkler Flow Detector": {
+      "TP": 13,
+      "FP": 1,
+      "FN": 1,
+      "precision": 0.9286,
+      "recall": 0.9286,
+      "f1_score": 0.9286,
+      "mean_iou": 0.8388,
+      "AP50": 0.8911
+    },
+    "Allen Key": {
+      "TP": 3,
+      "FP": 0,
+      "FN": 1,
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1_score": 0.8571,
+      "mean_iou": 0.7992,
+      "AP50": 0.7525
+    },
+    "mAP50": 0.8218
+  },
+  "feature_modality_share": {
+    "hog_288d": 0.3496,
+    "spatial_hsv_24d": 0.1265,
+    "domain_geometry_24d": 0.5239
+  },
+  "scene_detections": [
+    {
+      "scene": "scene_01_posters_close.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 279,
+      "inference_time_ms": 1206.1,
+      "ground_truth_count": 3,
+      "detected_count": 3,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9989130409923249,
+          "bbox": [
+            502,
+            331,
+            569,
+            414
+          ]
+        },
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9989108311439028,
+          "bbox": [
+            927,
+            289,
+            959,
+            326
+          ]
+        },
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9983984124260521,
+          "bbox": [
+            206,
+            290,
+            275,
+            359
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_02_posters_wide.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 269,
+      "inference_time_ms": 1291.8,
+      "ground_truth_count": 3,
+      "detected_count": 3,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.999984330344976,
+          "bbox": [
+            482,
+            361,
+            533,
+            424
+          ]
+        },
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9989135417849021,
+          "bbox": [
+            810,
+            340,
+            833,
+            369
+          ]
+        },
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9397630936031077,
+          "bbox": [
+            256,
+            320,
+            306,
+            362
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_03_fsfd_board_1.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 239,
+      "inference_time_ms": 772.8,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9999554482392694,
+          "bbox": [
+            292,
+            159,
+            389,
+            339
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_04_fsfd_board_2.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 258,
+      "inference_time_ms": 763.5,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9999722315829483,
+          "bbox": [
+            294,
+            167,
+            388,
+            336
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_05_fsfd4_closeup.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 240,
+      "inference_time_ms": 854.1,
+      "ground_truth_count": 2,
+      "detected_count": 2,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9982036407411436,
+          "bbox": [
+            150,
+            0,
+            653,
+            751
+          ]
+        },
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9948003128158502,
+          "bbox": [
+            560,
+            0,
+            767,
+            682
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_06_fsfd_board_3.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 264,
+      "inference_time_ms": 879.4,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9999589734284512,
+          "bbox": [
+            304,
+            162,
+            396,
+            334
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "scene_07_allen_key_bag.jpg",
+      "category": "uploaded_photo",
+      "num_proposals_evaluated": 233,
+      "inference_time_ms": 811.1,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 1,
+          "class_name": "Allen Key",
+          "short_label": "Allen Key",
+          "confidence": 0.988353086441246,
+          "bbox": [
+            71,
+            608,
+            617,
+            761
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "ref_08_allen_key_catalog.jpg",
+      "category": "catalog_ref",
+      "num_proposals_evaluated": 180,
+      "inference_time_ms": 540.3,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 1,
+          "class_name": "Allen Key",
+          "short_label": "Allen Key",
+          "confidence": 0.999966507391075,
+          "bbox": [
+            64,
+            1,
+            253,
+            514
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "ref_09_flow_detector_catalog.jpg",
+      "category": "catalog_ref",
+      "num_proposals_evaluated": 239,
+      "inference_time_ms": 723.4,
+      "ground_truth_count": 1,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9880643910104768,
+          "bbox": [
+            126,
+            7,
+            344,
+            228
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "multi_01_workbench_both.jpg",
+      "category": "multi_object_scene",
+      "num_proposals_evaluated": 232,
+      "inference_time_ms": 990.8,
+      "ground_truth_count": 2,
+      "detected_count": 2,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9950371444408482,
+          "bbox": [
+            521,
+            35,
+            730,
+            325
+          ]
+        },
+        {
+          "class_id": 1,
+          "class_name": "Allen Key",
+          "short_label": "Allen Key",
+          "confidence": 0.9787983132608541,
+          "bbox": [
+            73,
+            608,
+            617,
+            761
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "multi_02_board_and_allen_key.jpg",
+      "category": "multi_object_scene",
+      "num_proposals_evaluated": 243,
+      "inference_time_ms": 1057.0,
+      "ground_truth_count": 2,
+      "detected_count": 1,
+      "detections": [
+        {
+          "class_id": 0,
+          "class_name": "Fire Sprinkler Flow Detector",
+          "short_label": "Flow Detector",
+          "confidence": 0.9999557563887668,
+          "bbox": [
+            295,
+            165,
+            386,
+            333
+          ]
+        }
+      ]
+    }
+  ]
+}

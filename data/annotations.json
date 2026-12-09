@@ -1,0 +1,166 @@
+{
+  "classes": {
+    "0": "Fire Sprinkler Flow Detector",
+    "1": "Allen Key"
+  },
+  "annotations": {
+    "scene_01_posters_close.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          206,
+          288,
+          272,
+          365
+        ]
+      },
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          502,
+          342,
+          568,
+          418
+        ]
+      },
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          926,
+          298,
+          964,
+          338
+        ]
+      }
+    ],
+    "scene_02_posters_wide.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          253,
+          318,
+          302,
+          376
+        ]
+      },
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          482,
+          360,
+          533,
+          420
+        ]
+      },
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          808,
+          338,
+          838,
+          370
+        ]
+      }
+    ],
+    "scene_03_fsfd_board_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          300,
+          162,
+          386,
+          333
+        ]
+      }
+    ],
+    "scene_04_fsfd_board_2.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          300,
+          165,
+          388,
+          335
+        ]
+      }
+    ],
+    "scene_05_fsfd4_closeup.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          168,
+          52,
+          635,
+          708
+        ]
+      },
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          545,
+          25,
+          767,
+          610
+        ]
+      }
+    ],
+    "scene_06_fsfd_board_3.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          306,
+          159,
+          395,
+          334
+        ]
+      }
+    ],
+    "scene_07_allen_key_bag.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key",
+        "bbox": [
+          74,
+          600,
+          608,
+          730
+        ]
+      }
+    ],
+    "ref_08_allen_key_catalog.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key",
+        "bbox": [
+          67,
+          3,
+          243,
+          505
+        ]
+      }
+    ],
+    "ref_09_flow_detector_catalog.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          101,
+          3,
+          386,
+          213
+        ]
+      }
+    ]
+  }
+}
