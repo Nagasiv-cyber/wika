@@ -6,8 +6,12 @@ outputs/cli_predictions/
 outputs/charts/
 outputs/detections/
 outputs/detections_v3/
+outputs/detections_v4/
 outputs/calib_grids/
+outputs/kit15_grids/
 outputs/live_ml_detection_log.json
+outputs/*.db
 data/yolo_dataset/
 data/ml_features/roi_features_dataset.npz
+data/ml_features/roi_features_v3.npz
 *.ipynb

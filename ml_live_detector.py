@@ -71,12 +71,14 @@ def annotate_frame(frame, detections, display_fps=None, infer_ms=None):
     thick = max(2, int(round(min(h, w) / 220.0)))
     fscale = max(0.58, min(h, w) / 1150.0)
 
+    palette = {
+        0: ((40, 215, 50), (25, 145, 30)),    # Green: Flow Detector
+        1: ((0, 165, 255), (0, 115, 210)),    # Amber: Allen Key
+        2: ((245, 185, 35), (185, 110, 15)),  # Cyan-Blue: Manual
+    }
     for det in detections:
         x1, y1, x2, y2 = det["bbox"]
-        if det["class_id"] == 0:
-            color, bg = (40, 215, 50), (25, 145, 30)
-        else:
-            color, bg = (0, 165, 255), (0, 115, 210)
+        color, bg = palette.get(det["class_id"], ((200, 200, 200), (70, 70, 70)))
         cv2.rectangle(vis, (x1, y1), (x2, y2), color, thick)
         txt = f"{det['short_label']} ({det['confidence']*100:.1f}%)"
         (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, fscale, 2)
@@ -167,11 +169,11 @@ def run_live_webcam(model_bundle, conf_fd, conf_ak, log_path):
             raw_dets, _ = detect_objects_in_image(frm, model_bundle, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak)
             dt_ms = (time.perf_counter() - t0) * 1000.0
 
-            # 2-frame temporal consistency filter (eliminates single-frame motion blur glitches)
+            # Instant single-frame boxing for high-confidence targets (>=82%), 2-frame debounce for borderline
             stable = []
             for d in raw_dets:
-                if d["confidence"] >= 0.90 or any(
-                    p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.30
+                if d["confidence"] >= 0.82 or any(
+                    p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.25
                     for p in state["prev_raw_dets"]
                 ):
                     stable.append(d)

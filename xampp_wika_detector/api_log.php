@@ -36,13 +36,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     exit;
 }
 
-// GET summary & recent logs
-$counts = ["fd" => 0, "ak" => 0];
+// GET summary & recent logs (3 classes: 0=Flow Detector, 1=Allen Key, 2=WIKA Manual)
+$counts = ["fd" => 0, "ak" => 0, "mn" => 0];
 $res_c = $db->query("SELECT class_id, COUNT(*) AS cnt FROM detection_logs GROUP BY class_id");
 if ($res_c) {
     while ($row = $res_c->fetch_assoc()) {
-        if (intval($row["class_id"]) === 0) $counts["fd"] = intval($row["cnt"]);
-        if (intval($row["class_id"]) === 1) $counts["ak"] = intval($row["cnt"]);
+        $cid = intval($row["class_id"]);
+        if ($cid === 0) $counts["fd"] = intval($row["cnt"]);
+        if ($cid === 1) $counts["ak"] = intval($row["cnt"]);
+        if ($cid === 2) $counts["mn"] = intval($row["cnt"]);
     }
 }
 

@@ -1,0 +1,149 @@
+{
+  "kit_01_allen_in_cover_white_diag.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        118,
+        405,
+        578,
+        728
+      ]
+    }
+  ],
+  "kit_02_allen_in_cover_white_bot.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        130,
+        635,
+        622,
+        832
+      ]
+    }
+  ],
+  "kit_03_allen_behind_yellow_cover.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        198,
+        392,
+        638,
+        755
+      ]
+    }
+  ],
+  "kit_04_allen_in_cover_no_tie.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        118,
+        388,
+        635,
+        560
+      ]
+    }
+  ],
+  "kit_05_allen_in_yellow_cover_tie.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        132,
+        650,
+        632,
+        862
+      ]
+    }
+  ],
+  "kit_06_allen_in_yellow_cover.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        135,
+        372,
+        655,
+        585
+      ]
+    }
+  ],
+  "kit_07_empty_cover_white_NEG.jpg": [],
+  "kit_08_empty_cover_yellow_NEG.jpg": [],
+  "kit_09_only_black_ziptie_NEG.jpg": [],
+  "kit_10_bare_allen_key_right.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        155,
+        372,
+        595,
+        512
+      ]
+    }
+  ],
+  "kit_11_bare_allen_key_left.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key",
+      "bbox": [
+        168,
+        382,
+        618,
+        488
+      ]
+    }
+  ],
+  "kit_12_manual_contents_closeup.jpg": [
+    {
+      "class_id": 2,
+      "label": "manual",
+      "bbox": [
+        22,
+        10,
+        735,
+        865
+      ]
+    }
+  ],
+  "kit_13_manual_contents_medium.jpg": [
+    {
+      "class_id": 2,
+      "label": "manual",
+      "bbox": [
+        132,
+        72,
+        615,
+        658
+      ]
+    }
+  ],
+  "kit_14_manual_contents_far.jpg": [
+    {
+      "class_id": 2,
+      "label": "manual",
+      "bbox": [
+        268,
+        355,
+        495,
+        622
+      ]
+    }
+  ],
+  "kit_15_manual_front_cover.jpg": [
+    {
+      "class_id": 2,
+      "label": "manual",
+      "bbox": [
+        218,
+        350,
+        525,
+        712
+      ]
+    }
+  ]
+}

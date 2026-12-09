@@ -1,23 +1,28 @@
 """
-Zero-Lag 60 FPS Interactive Local Web Testing Dashboard (v2): local_web_tester.py
+Ultra-Fast 3-Class Real-Time ML Web App & Item Recorder (v4): local_web_tester.py
 =================================================================================
-Key v2 Upgrades:
-  1. Native 60 FPS Live Webcam Rendering: Displays the <video> stream directly in the browser
-     with an aligned transparent HTML5 <canvas> overlay — zero frame freeze or video lag!
-  2. Ultra-Fast Coordinate-Only Webcam Endpoint (/api/detect_boxes): Accepts compact 480px binary/base64
-     frames and returns lightweight JSON bounding-box coordinates (~200 bytes) in ~15-35 ms!
-  3. False-Positive Hardening: Uses the v2 CIE-LAB + YCrCb Skin-Rejection ML model + 78% calibrated
-     confidence defaults + 2-frame temporal stability filter so faces, hair, glasses, and walls
-     are never misclassified as detectors!
+Detects & Records 3 Target Classes at High Speed (~25-50 ms backend inference + 60 FPS video):
+  - Class 0: Fire Sprinkler Flow Detector (Green)
+  - Class 1: Allen Key — bare or inside cover bag, rejecting empty covers & zip-ties (Amber)
+  - Class 2: WIKA Manual — front cover or back Contents booklet (Cyan-Blue)
+
+Includes Persistent SQLite Item Recording Database (`outputs/recorded_items.db`),
+3-Item Kit Verification Checklist, Live Inventory Counters, and 1-Click CSV Export
+(works seamlessly on Render Cloud, mobile phones/tablets, and local Windows/XAMPP!).
 """
 
 import os
 import sys
+import io
+import csv
 import json
 import time
 import base64
-import argparse
 import socket
+import sqlite3
+import threading
+import argparse
+from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -28,240 +33,523 @@ import joblib
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(SCRIPT_DIR, "src"))
 
-from ml_detector_core import detect_objects_in_image, compute_iou
-from ml_live_detector import annotate_frame, log_detection_event
+from ml_detector_core import detect_objects_in_image, compute_iou, CLASS_NAMES, SHORT_LABELS
 
 MODEL_PATH = os.path.join(SCRIPT_DIR, "models", "wika_ml_detector.joblib")
-FEATURES_NPZ_PATH = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v3.npz")
+FEATURES_NPZ_PATH = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v4.npz")
 RAW_DIR = os.path.join(SCRIPT_DIR, "data", "raw_images")
+KIT_DIR = os.path.join(SCRIPT_DIR, "data", "kit_images")
 SYNTH_DIR = os.path.join(SCRIPT_DIR, "data", "synthetic_multi_object")
 CALIB_DIR = os.path.join(SCRIPT_DIR, "data", "calibration_queue")
-LOG_PATH = os.path.join(SCRIPT_DIR, "outputs", "live_ml_detection_log.json")
+OUT_DIR = os.path.join(SCRIPT_DIR, "outputs")
+os.makedirs(OUT_DIR, exist_ok=True)
+DB_PATH = os.path.join(OUT_DIR, "recorded_items.db")
+DB_LOCK = threading.Lock()
+
+
+def init_sqlite_db():
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS recorded_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recorded_at TEXT NOT NULL,
+                kit_session TEXT NOT NULL,
+                source_mode TEXT NOT NULL,
+                class_id INTEGER NOT NULL,
+                item_name TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                bbox_xyxy TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+        conn.close()
+
+
+init_sqlite_db()
+
+
+def insert_recorded_items(detections, source_mode="live_camera", kit_session="KIT-001"):
+    if not detections:
+        return 0
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = [
+        (
+            ts,
+            kit_session,
+            source_mode,
+            int(d["class_id"]),
+            d["class_name"],
+            round(float(d["confidence"]), 4),
+            json.dumps([int(v) for v in d["bbox"]]),
+        )
+        for d in detections
+    ]
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH)
+        conn.executemany(
+            "INSERT INTO recorded_items (recorded_at, kit_session, source_mode, class_id, item_name, confidence, bbox_xyxy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        conn.commit()
+        conn.close()
+    return len(rows)
+
+
+def query_records_summary(limit=30):
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        counts = {0: 0, 1: 0, 2: 0}
+        for row in conn.execute("SELECT class_id, COUNT(*) AS cnt FROM recorded_items GROUP BY class_id"):
+            counts[int(row["class_id"])] = int(row["cnt"])
+        items = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, recorded_at, kit_session, source_mode, class_id, item_name, confidence, bbox_xyxy FROM recorded_items ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+        ]
+        conn.close()
+    return {
+        "counts": {
+            "flow_detector": counts.get(0, 0),
+            "allen_key": counts.get(1, 0),
+            "manual": counts.get(2, 0),
+            "total": sum(counts.values()),
+        },
+        "records": items,
+    }
+
+
+def export_records_csv():
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH)
+        rows = conn.execute(
+            "SELECT id, recorded_at, kit_session, source_mode, item_name, confidence, bbox_xyxy FROM recorded_items ORDER BY id DESC"
+        ).fetchall()
+        conn.close()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "Timestamp", "Kit_Session", "Source", "Item_Name", "Confidence", "Bounding_Box_XYXY"])
+    writer.writerows(rows)
+    return buf.getvalue()
+
+
+def clear_all_records():
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute("DELETE FROM recorded_items")
+        conn.commit()
+        conn.close()
 
 
 def load_or_rebuild_cloud_model():
-    """
-    Loads pre-trained .joblib model if binary-compatible with current OS/scikit-learn wheel;
-    otherwise automatically rebuilds the ensemble natively from roi_features_v3.npz in ~4s
-    (ensures 100% crash-free deployment across Windows local & Linux Render containers!).
-    """
     if os.path.exists(MODEL_PATH):
         try:
             bundle = joblib.load(MODEL_PATH)
-            mdl = bundle.get("fast_model", bundle["best_model"])
-            _ = mdl.predict_proba(np.zeros((1, 388), dtype=np.float32))
-            print(f"Loaded pre-trained ML model ({bundle.get('version', 'v3')}) from {MODEL_PATH}")
-            return bundle
+            if bundle.get("feature_dim") == 396:
+                mdl = bundle.get("fast_model", bundle["best_model"])
+                _ = mdl.predict_proba(np.zeros((1, 396), dtype=np.float32))
+                print(f"Loaded v4 Ultra-Fast 3-Class ML model ({bundle.get('version')}) from {MODEL_PATH}")
+                return bundle
         except Exception as exc:
-            print(f"[Cloud ABI Notice] Rebuilding model natively for Linux/Cloud sklearn wheel ({exc})...")
+            print(f"[Cloud ABI Notice] Rebuilding v4 3-class model natively ({exc})...")
 
     if not os.path.exists(FEATURES_NPZ_PATH):
-        raise RuntimeError(f"Neither compatible model nor {FEATURES_NPZ_PATH} found!")
+        raise RuntimeError(f"Model features not found at {FEATURES_NPZ_PATH}!")
 
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.pipeline import Pipeline
-    from sklearn.ensemble import HistGradientBoostingClassifier, VotingClassifier
-    from sklearn.neural_network import MLPClassifier
-    from ml_detector_core import CLASS_NAMES
-
+    from sklearn.ensemble import HistGradientBoostingClassifier
     arr = np.load(FEATURES_NPZ_PATH)
     X, y = arr["X"], arr["y"]
-    hgb = HistGradientBoostingClassifier(max_leaf_nodes=31, max_iter=190, learning_rate=0.08, l2_regularization=1.2, random_state=42)
-    mlp = Pipeline([
-        ("scaler", StandardScaler()),
-        ("mlp", MLPClassifier(hidden_layer_sizes=(256, 128, 64), alpha=1e-3, max_iter=180, early_stopping=True, random_state=42)),
-    ])
-    fast_prod = VotingClassifier(estimators=[("hgb", hgb), ("mlp", mlp)], voting="soft", weights=[1.4, 1.0], n_jobs=1)
-    fast_prod.fit(X, y)
-    bundle = {"fast_model": fast_prod, "best_model": fast_prod, "class_names": CLASS_NAMES, "version": "3.1-cloud-native"}
-    os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
+    hgb = HistGradientBoostingClassifier(
+        max_leaf_nodes=35, max_iter=210, learning_rate=0.08, l2_regularization=1.2, class_weight="balanced", random_state=42
+    )
+    hgb.fit(X, y)
+    bundle = {
+        "fast_model": hgb,
+        "best_model": hgb,
+        "class_names": CLASS_NAMES,
+        "short_labels": SHORT_LABELS,
+        "feature_dim": 396,
+        "version": "4.0-cloud-native-3class",
+    }
     try:
+        os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
         joblib.dump(bundle, MODEL_PATH)
     except Exception:
         pass
-    print("Cloud-native ML ensemble built and ready!")
+    print("Cloud-native v4 3-class ML model built and ready!")
     return bundle
 
 
 MODEL_BUNDLE = load_or_rebuild_cloud_model()
-
 PREV_WEBCAM_DETS = []
-LAST_LOG_TS = 0.0
+LAST_AUTO_RECORD_BY_CLASS = {0: 0.0, 1: 0.0, 2: 0.0}
+
+
+def annotate_frame_v4(frame, detections):
+    vis = frame.copy()
+    h, w = vis.shape[:2]
+    thick = max(3, int(round(min(h, w) / 200.0)))
+    fscale = max(0.58, min(h, w) / 1080.0)
+    palette = {
+        0: ((40, 215, 50), (25, 145, 30)),    # Green: Flow Detector
+        1: ((0, 165, 255), (0, 115, 210)),    # Amber: Allen Key
+        2: ((245, 185, 35), (185, 110, 15)),  # Cyan-Blue: Manual
+    }
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        color, bg = palette.get(det["class_id"], ((200, 200, 200), (70, 70, 70)))
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, thick)
+        txt = f"{det['short_label']} ({det['confidence']*100:.1f}%)"
+        (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, fscale, 2)
+        ty1 = max(0, y1 - th - 10)
+        cv2.rectangle(vis, (x1, ty1), (min(w, x1 + tw + 10), ty1 + th + 8), bg, -1)
+        cv2.putText(vis, txt, (x1 + 5, ty1 + th + 2), cv2.FONT_HERSHEY_SIMPLEX, fscale, (255, 255, 255), 2, cv2.LINE_AA)
+    return vis
+
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WIKA ML Detector v2 — Real-Time Zero-Lag Tester</title>
+<title>WIKA 3-Class ML Kit Inspector & Item Recorder (v4)</title>
 <style>
   :root {
-    --bg: #0f172a; --card: #1e293b; --border: #334155;
-    --text: #f8fafc; --muted: #94a3b8; --green: #22c55e; --amber: #f59e0b; --blue: #3b82f6;
+    --bg: #0b1120; --card: #172033; --border: #2b3954;
+    --text: #f8fafc; --muted: #94a3b8;
+    --green: #22c55e; --amber: #f59e0b; --cyan: #38bdf8; --blue: #3b82f6; --red: #ef4444;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); padding: 22px; }
-  .header { max-width: 1260px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-  h1 { margin: 0; font-size: 1.45rem; }
-  .badge { background: #16a34a; padding: 6px 13px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; }
-  .grid { max-width: 1260px; margin: 0 auto; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
-  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
-  h2 { margin-top: 0; font-size: 1.05rem; color: #e2e8f0; }
-  .dropzone {
-    border: 2px dashed #475569; border-radius: 12px; padding: 22px 14px; text-align: center;
-    cursor: pointer; transition: 0.2s; background: rgba(15,23,42,0.5); margin-bottom: 12px;
-  }
-  .dropzone:hover, .dropzone.drag { border-color: var(--blue); background: rgba(59,130,246,0.12); }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+  .header { max-width: 1360px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  h1 { margin: 0; font-size: 1.38rem; }
+  .badge { background: #16a34a; padding: 6px 13px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
+  .grid { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 365px 1fr; gap: 18px; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  h2 { margin-top: 0; font-size: 1.02rem; color: #e2e8f0; margin-bottom: 10px; }
   button {
-    background: var(--blue); color: white; border: none; padding: 10px 15px; border-radius: 8px;
-    font-weight: 600; cursor: pointer; width: 100%; margin-bottom: 8px; font-size: 0.92rem;
+    background: var(--blue); color: white; border: none; padding: 10px 14px; border-radius: 8px;
+    font-weight: 600; cursor: pointer; width: 100%; margin-bottom: 8px; font-size: 0.9rem;
   }
   button:hover { filter: brightness(1.1); }
-  button.secondary { background: #334155; }
-  button.cam-active { background: #dc2626; }
-  label { display: block; font-size: 0.84rem; color: var(--muted); margin: 10px 0 4px; }
+  button.secondary { background: #2d3b55; }
+  button.record-btn { background: #059669; }
+  button.cam-active { background: var(--red); }
+  select, input[type=text] {
+    width: 100%; padding: 8px 10px; border-radius: 8px; background: #0b1120;
+    color: white; border: 1px solid var(--border); margin-bottom: 8px;
+  }
+  .dropzone {
+    border: 2px dashed #475569; border-radius: 10px; padding: 16px 12px; text-align: center;
+    cursor: pointer; background: rgba(15,23,42,0.5); margin-bottom: 10px;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--cyan); background: rgba(56,189,248,0.1); }
+  label { display: block; font-size: 0.81rem; color: var(--muted); margin: 8px 0 3px; }
   input[type=range] { width: 100%; }
-  select { width: 100%; padding: 8px; border-radius: 8px; background: #0f172a; color: white; border: 1px solid var(--border); margin-bottom: 8px; }
+
+  /* 3-Item Kit Verification Checklist */
+  .kit-banner {
+    display: flex; justify-content: space-between; align-items: center; padding: 10px 14px;
+    border-radius: 10px; background: #0f172a; border: 1px solid var(--border); margin-bottom: 12px;
+  }
+  .kit-banner.complete { border-color: var(--green); background: rgba(34,197,94,0.14); }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi {
+    background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 10px 8px;
+    text-align: center; border-top: 3px solid #475569; transition: 0.2s;
+  }
+  .kpi.fd.seen { border-top-color: var(--green); background: rgba(34,197,94,0.10); }
+  .kpi.ak.seen { border-top-color: var(--amber); background: rgba(245,158,11,0.10); }
+  .kpi.mn.seen { border-top-color: var(--cyan); background: rgba(56,189,248,0.10); }
+  .kpi .num { font-size: 1.35rem; font-weight: 800; }
+  .kpi .lbl { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+  .kpi .chk { font-size: 0.75rem; font-weight: 700; margin-top: 4px; }
+
   .viewer {
-    display: flex; align-items: center; justify-content: center; min-height: 480px;
-    background: #090d16; border-radius: 10px; overflow: hidden; position: relative;
+    display: flex; align-items: center; justify-content: center; min-height: 410px;
+    background: #060911; border-radius: 10px; overflow: hidden; position: relative;
   }
   .stage { position: relative; display: inline-block; max-width: 100%; }
-  #webcamVideo, #resultImg { max-width: 100%; max-height: 640px; display: none; border-radius: 8px; }
-  #overlayCanvas {
-    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-    pointer-events: none; display: none;
-  }
-  .det-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .det-item { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border-radius: 8px; background: #0f172a; border-left: 4px solid var(--green); font-size: 0.88rem; }
-  .det-item.allen { border-left-color: var(--amber); }
-  .stats { font-size: 0.84rem; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+  #webcamVideo, #resultImg { max-width: 100%; max-height: 530px; display: none; border-radius: 8px; }
+  #overlayCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; margin-top: 8px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .tag { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 0.76rem; }
+  .tag.c0 { background: rgba(34,197,94,0.2); color: #4ade80; }
+  .tag.c1 { background: rgba(245,158,11,0.2); color: #fbbf24; }
+  .tag.c2 { background: rgba(56,189,248,0.2); color: #38bdf8; }
+  .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row-actions button { width: auto; flex: 1; margin-bottom: 0; padding: 8px 12px; font-size: 0.82rem; }
 </style>
 </head>
 <body>
 <div class="header">
   <div>
-    <h1>WIKA Flow Detector & Allen Key — Real-Time ML Tester (v3.1)</h1>
-    <div class="stats">60 FPS Zero-Lag Camera Overlay + 360-Deg/3D Allen Key & Office-Hardened Ensemble</div>
+    <h1>WIKA 3-Class ML Kit Inspector & Item Recorder (v4 Ultra-Fast)</h1>
+    <div style="font-size:0.83rem;color:#94a3b8">Detects & Records: <b style="color:#4ade80">Flow Detector</b> • <b style="color:#fbbf24">Allen Key</b> (bare or in cover, ignores empty covers) • <b style="color:#38bdf8">WIKA Manual</b></div>
   </div>
-  <span class="badge">v3.1 Calibrated Engine</span>
+  <span class="badge">v4 Ultra-Fast C++ Engine</span>
 </div>
 
 <div class="grid">
   <div class="card">
-    <h2>1. Live Camera or Photo Upload</h2>
+    <h2>1. Camera & Upload Controls</h2>
     <select id="camFacing" onchange="if(camActive){toggleWebcam().then(()=>toggleWebcam());}">
       <option value="environment">Rear / Back Camera (Phones & Tablets)</option>
       <option value="user">Front / Laptop Webcam</option>
     </select>
-    <button id="camBtn" onclick="toggleWebcam()">Start 60 FPS Live Camera</button>
+    <button id="camBtn" onclick="toggleWebcam()">Start High-Speed Live Camera</button>
 
     <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-      <strong>Click or Drag & Drop Image Here</strong><br>
-      <span style="font-size:0.80rem;color:#94a3b8">Supports JPG, PNG, WEBP</span>
+      <strong>Upload / Drag & Drop Photo</strong><br>
+      <span style="font-size:0.78rem;color:#94a3b8">Instant 3-class detection & item recording</span>
       <input type="file" id="fileInput" accept="image/*" style="display:none">
     </div>
 
-    <h2 style="margin-top:16px">2. Sample Gallery</h2>
+    <h2>2. Recording & Kit Session</h2>
+    <label>Active Kit / Batch ID:</label>
+    <div style="display:flex;gap:6px;margin-bottom:8px">
+      <input type="text" id="kitSession" value="KIT-001" style="margin-bottom:0">
+      <button class="secondary" style="width:auto;margin-bottom:0;white-space:nowrap" onclick="nextKitSession()">New Kit</button>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;color:#e2e8f0;cursor:pointer;margin-bottom:10px">
+      <input type="checkbox" id="autoRecord" checked> Auto-record detected items (4s cooldown/class)
+    </label>
+    <button class="record-btn" onclick="manualRecordCurrent()">+ Record Detected Items Now</button>
+
+    <h2 style="margin-top:14px">3. Sample Test Gallery</h2>
     <select id="sampleSelect"></select>
     <button class="secondary" onclick="runSample()">Test Selected Sample</button>
 
-    <h2 style="margin-top:16px">3. Calibrated Confidence Thresholds</h2>
-    <label>Flow Detector Threshold: <span id="fdVal">78%</span></label>
+    <h2 style="margin-top:14px">4. Confidence Thresholds</h2>
+    <label>Flow Detector: <span id="fdVal">78%</span></label>
     <input type="range" id="fdConf" min="40" max="98" value="78" oninput="document.getElementById('fdVal').innerText=this.value+'%'">
-    <label>Allen Key Threshold: <span id="akVal">72%</span></label>
-    <input type="range" id="akConf" min="35" max="98" value="72" oninput="document.getElementById('akVal').innerText=this.value+'%'">
-
-    <div class="stats" id="perfStats">Ready — start 60 FPS webcam, upload a photo, or run a sample.</div>
-    <div class="det-list" id="detList"></div>
+    <label>Allen Key: <span id="akVal">72%</span></label>
+    <input type="range" id="akConf" min="40" max="98" value="72" oninput="document.getElementById('akVal').innerText=this.value+'%'">
+    <label>WIKA Manual: <span id="mnVal">75%</span></label>
+    <input type="range" id="mnConf" min="40" max="98" value="75" oninput="document.getElementById('mnVal').innerText=this.value+'%'">
   </div>
 
-  <div class="card">
-    <h2>Annotated ML Detection Output</h2>
-    <div class="viewer">
-      <div id="placeholder" style="color:#64748b;padding:24px;text-align:center">
-        Click <b>Start 60 FPS Live Webcam</b> or choose an image to begin
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div class="card">
+      <div class="kit-banner" id="kitBanner">
+        <div>
+          <strong id="kitTitle">Current Session Checklist (0 / 3 Kit Items Verified)</strong>
+          <div style="font-size:0.79rem;color:#94a3b8" id="perfStats">Ready — start camera or test a photo.</div>
+        </div>
+        <span id="kitBadge" style="font-weight:700;font-size:0.85rem;color:#fbbf24">IN PROGRESS</span>
       </div>
-      <div class="stage">
-        <video id="webcamVideo" autoplay playsinline muted></video>
-        <img id="resultImg" alt="Detection output">
-        <canvas id="overlayCanvas"></canvas>
+
+      <div class="kpis">
+        <div class="kpi fd" id="kpi0">
+          <div class="num" id="cnt0">0</div>
+          <div class="lbl">Flow Detectors Recorded</div>
+          <div class="chk" id="chk0" style="color:#64748b">Pending in kit</div>
+        </div>
+        <div class="kpi ak" id="kpi1">
+          <div class="num" id="cnt1">0</div>
+          <div class="lbl">Allen Keys Recorded</div>
+          <div class="chk" id="chk1" style="color:#64748b">Pending in kit</div>
+        </div>
+        <div class="kpi mn" id="kpi2">
+          <div class="num" id="cnt2">0</div>
+          <div class="lbl">Manuals Recorded</div>
+          <div class="chk" id="chk2" style="color:#64748b">Pending in kit</div>
+        </div>
+      </div>
+
+      <div class="viewer">
+        <div id="placeholder" style="color:#64748b;padding:24px;text-align:center">
+          Click <b>Start High-Speed Live Camera</b> or upload/select a photo
+        </div>
+        <div class="stage">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <img id="resultImg" alt="Detection output">
+          <canvas id="overlayCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <h2 style="margin:0">Recorded Items Log (<span id="totalRecs">0</span> total)</h2>
+        <div class="row-actions">
+          <button class="secondary" onclick="window.location.href='/api/records/csv'">Download CSV</button>
+          <button class="secondary" style="background:#7f1d1d" onclick="clearRecords()">Clear Log</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>#</th><th>Time</th><th>Kit ID</th><th>Source</th><th>Item Detected</th><th>Confidence</th></tr></thead>
+          <tbody id="recTable"><tr><td colspan="6" style="color:#64748b">No items recorded yet.</td></tr></tbody>
+        </table>
       </div>
     </div>
   </div>
 </div>
 
 <script>
-let camStream = null;
-let camActive = false;
+let camStream = null, camActive = false;
+let latestDetections = [];
+let smoothBoxes = {};  // class_id -> smoothed [x1,y1,x2,y2] for ultra-snappy 60 FPS overlay
+let kitSeen = {0: false, 1: false, 2: false};
+let kitNum = 1;
 const sendCanvas = document.createElement('canvas');
 
-async function loadSamples() {
-  const res = await fetch('/api/samples');
-  const data = await res.json();
+const COLORS = {
+  0: { stroke: '#22c55e', bg: '#15803d' },
+  1: { stroke: '#f59e0b', bg: '#b45309' },
+  2: { stroke: '#38bdf8', bg: '#0369a1' }
+};
+
+function updateKitChecklistUI(detections) {
+  detections.forEach(d => { kitSeen[d.class_id] = true; });
+  let seenCount = 0;
+  [0, 1, 2].forEach(cid => {
+    const kpi = document.getElementById('kpi' + cid);
+    const chk = document.getElementById('chk' + cid);
+    if (kitSeen[cid]) {
+      seenCount++;
+      kpi.classList.add('seen');
+      chk.textContent = '✓ Verified in Kit';
+      chk.style.color = COLORS[cid].stroke;
+    } else {
+      kpi.classList.remove('seen');
+      chk.textContent = 'Pending in kit';
+      chk.style.color = '#64748b';
+    }
+  });
+  const banner = document.getElementById('kitBanner');
+  const badge = document.getElementById('kitBadge');
+  document.getElementById('kitTitle').textContent =
+    `${document.getElementById('kitSession').value} Checklist (${seenCount} / 3 Kit Items Verified)`;
+  if (seenCount === 3) {
+    banner.classList.add('complete');
+    badge.textContent = '✓ COMPLETE KIT (3/3)';
+    badge.style.color = '#4ade80';
+  } else {
+    banner.classList.remove('complete');
+    badge.textContent = `${seenCount}/3 VERIFIED`;
+    badge.style.color = '#fbbf24';
+  }
+}
+
+function nextKitSession() {
+  kitNum++;
+  document.getElementById('kitSession').value = 'KIT-' + String(kitNum).padStart(3, '0');
+  kitSeen = {0: false, 1: false, 2: false};
+  updateKitChecklistUI([]);
+}
+
+async function loadSamplesAndRecords() {
+  const sRes = await fetch('/api/samples');
+  const sData = await sRes.json();
   const sel = document.getElementById('sampleSelect');
-  data.samples.forEach(s => {
+  sData.samples.forEach(s => {
     const opt = document.createElement('option');
     opt.value = s; opt.textContent = s;
     sel.appendChild(opt);
   });
+  refreshRecordsUI();
 }
-loadSamples();
+loadSamplesAndRecords();
 
-function updateDetList(detections) {
-  const list = document.getElementById('detList');
-  list.innerHTML = '';
-  if (detections.length === 0) {
-    list.innerHTML = '<div style="font-size:0.84rem;color:#64748b">No target objects in view (background clean).</div>';
+async function refreshRecordsUI() {
+  try {
+    const r = await fetch('/api/records');
+    const d = await r.json();
+    document.getElementById('cnt0').textContent = d.counts.flow_detector;
+    document.getElementById('cnt1').textContent = d.counts.allen_key;
+    document.getElementById('cnt2').textContent = d.counts.manual;
+    document.getElementById('totalRecs').textContent = d.counts.total;
+
+    const tb = document.getElementById('recTable');
+    if (!d.records || d.records.length === 0) {
+      tb.innerHTML = '<tr><td colspan="6" style="color:#64748b">No items recorded yet.</td></tr>';
+      return;
+    }
+    tb.innerHTML = d.records.map(row =>
+      `<tr><td>#${row.id}</td><td>${row.recorded_at}</td><td><b>${row.kit_session}</b></td><td>${row.source_mode}</td>` +
+      `<td><span class="tag c${row.class_id}">${row.item_name}</span></td><td>${(row.confidence*100).toFixed(1)}%</td></tr>`
+    ).join('');
+  } catch (e) {}
+}
+
+async function manualRecordCurrent() {
+  if (!latestDetections || latestDetections.length === 0) {
+    alert('No detected items in the current frame to record.');
     return;
   }
-  detections.forEach(d => {
-    const div = document.createElement('div');
-    div.className = 'det-item' + (d.class_id === 1 ? ' allen' : '');
-    div.innerHTML = `<strong>${d.class_name}</strong><span>${(d.confidence*100).toFixed(1)}%</span>`;
-    list.appendChild(div);
+  await fetch('/api/record_manual', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      kit_session: document.getElementById('kitSession').value,
+      source: camActive ? 'manual_cam_snap' : 'manual_photo',
+      detections: latestDetections
+    })
   });
+  refreshRecordsUI();
 }
 
-function drawBoxesOnOverlay(videoEl, detections, inferMs) {
+async function clearRecords() {
+  if (!confirm('Clear all recorded items from database?')) return;
+  await fetch('/api/records/clear', { method: 'POST' });
+  kitSeen = {0: false, 1: false, 2: false};
+  updateKitChecklistUI([]);
+  refreshRecordsUI();
+}
+
+function drawFastBoxes(videoEl, detections, inferMs) {
   const canvas = document.getElementById('overlayCanvas');
-  const vw = videoEl.videoWidth;
-  const vh = videoEl.videoHeight;
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   if (!vw || !vh) return;
-  if (canvas.width !== vw || canvas.height !== vh) {
-    canvas.width = vw;
-    canvas.height = vh;
-  }
+  if (canvas.width !== vw || canvas.height !== vh) { canvas.width = vw; canvas.height = vh; }
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
 
-  // HUD badge
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-  ctx.fillRect(10, 10, 310, 34);
+  ctx.fillStyle = 'rgba(11, 17, 32, 0.84)';
+  ctx.fillRect(10, 10, 320, 32);
   ctx.fillStyle = '#34d399';
-  ctx.font = 'bold 14px Segoe UI, sans-serif';
-  ctx.fillText(`60 FPS Live | ML: ${inferMs} ms | Targets: ${detections.length}`, 20, 32);
+  ctx.font = 'bold 13.5px Segoe UI, sans-serif';
+  ctx.fillText(`Live 60 FPS | ML Box: ${inferMs} ms | Items: ${detections.length}`, 18, 31);
 
-  detections.forEach(d => {
-    const [x1, y1, x2, y2] = d.bbox;
-    const isFD = d.class_id === 0;
-    const strokeCol = isFD ? '#22c55e' : '#f59e0b';
-    const bgCol = isFD ? '#15803d' : '#b45309';
+  const activeKeys = new Set();
+  detections.forEach((d, idx) => {
+    const key = d.class_id + '_' + idx;
+    activeKeys.add(key);
+    let [x1, y1, x2, y2] = d.bbox;
+    if (smoothBoxes[key]) {
+      const p = smoothBoxes[key];
+      const alpha = 0.68; // Snappy fast response with jitter damping
+      x1 = p[0] * (1 - alpha) + x1 * alpha;
+      y1 = p[1] * (1 - alpha) + y1 * alpha;
+      x2 = p[2] * (1 - alpha) + x2 * alpha;
+      y2 = p[3] * (1 - alpha) + y2 * alpha;
+    }
+    smoothBoxes[key] = [x1, y1, x2, y2];
 
-    ctx.strokeStyle = strokeCol;
+    const pal = COLORS[d.class_id] || COLORS[0];
+    ctx.strokeStyle = pal.stroke;
     ctx.lineWidth = 4;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
-    const label = `${d.short_label}: ${(d.confidence * 100).toFixed(1)}%`;
+    const lbl = `${d.short_label}: ${(d.confidence * 100).toFixed(1)}%`;
     ctx.font = 'bold 15px Segoe UI, sans-serif';
-    const tw = ctx.measureText(label).width;
-    const ty = Math.max(0, y1 - 28);
-    ctx.fillStyle = bgCol;
-    ctx.fillRect(x1, ty, tw + 16, 26);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, x1 + 8, ty + 18);
+    const tw = ctx.measureText(lbl).width;
+    const ty = Math.max(0, y1 - 27);
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(x1, ty, tw + 14, 25);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(lbl, x1 + 7, ty + 17);
   });
+  Object.keys(smoothBoxes).forEach(k => { if (!activeKeys.has(k)) delete smoothBoxes[k]; });
 }
 
 function stopWebcamIfActive() {
@@ -269,7 +557,7 @@ function stopWebcamIfActive() {
     camActive = false;
     if (camStream) camStream.getTracks().forEach(t => t.stop());
     const btn = document.getElementById('camBtn');
-    btn.innerText = 'Start 60 FPS Live Webcam';
+    btn.innerText = 'Start High-Speed Live Camera';
     btn.classList.remove('cam-active');
     document.getElementById('webcamVideo').style.display = 'none';
     document.getElementById('overlayCanvas').style.display = 'none';
@@ -297,23 +585,21 @@ async function toggleWebcam() {
     document.getElementById('overlayCanvas').style.display = 'block';
 
     const btn = document.getElementById('camBtn');
-    btn.innerText = 'Stop Live Webcam';
+    btn.innerText = 'Stop Live Camera';
     btn.classList.add('cam-active');
 
     const detectLoop = async () => {
       if (!camActive) return;
       if (video.videoWidth > 0) {
-        // Send compact 480px-wide JPEG (~15 KB) for instant transfer & <30ms Python ML inference
-        const scale = Math.min(1.0, 480.0 / video.videoWidth);
+        // Compact 384px frame (~9 KB) for maximum boxing speed!
+        const scale = Math.min(1.0, 384.0 / video.videoWidth);
         const sw = Math.round(video.videoWidth * scale);
         const sh = Math.round(video.videoHeight * scale);
         sendCanvas.width = sw;
         sendCanvas.height = sh;
         sendCanvas.getContext('2d').drawImage(video, 0, 0, sw, sh);
-        const b64 = sendCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
+        const b64 = sendCanvas.toDataURL('image/jpeg', 0.70).split(',')[1];
 
-        const fdConf = document.getElementById('fdConf').value / 100.0;
-        const akConf = document.getElementById('akConf').value / 100.0;
         try {
           const res = await fetch('/api/detect_boxes', {
             method: 'POST',
@@ -322,46 +608,59 @@ async function toggleWebcam() {
               image_b64: b64,
               orig_w: video.videoWidth,
               orig_h: video.videoHeight,
-              conf_fd: fdConf,
-              conf_ak: akConf
+              conf_fd: document.getElementById('fdConf').value / 100.0,
+              conf_ak: document.getElementById('akConf').value / 100.0,
+              conf_man: document.getElementById('mnConf').value / 100.0,
+              auto_record: document.getElementById('autoRecord').checked,
+              kit_session: document.getElementById('kitSession').value
             })
           });
           const out = await res.json();
           if (camActive) {
-            drawBoxesOnOverlay(video, out.detections || [], out.inference_ms);
+            latestDetections = out.detections || [];
+            drawFastBoxes(video, latestDetections, out.inference_ms);
             document.getElementById('perfStats').innerText =
-              `Live 60 FPS Video | Backend ML: ${out.inference_ms} ms (${out.proposals} candidate regions)`;
-            updateDetList(out.detections || []);
+              `ML Boxing Speed: ${out.inference_ms} ms (~${Math.round(1000/Math.max(1,out.inference_ms))} Hz capacity)`;
+            if (latestDetections.length > 0) updateKitChecklistUI(latestDetections);
+            if (out.recorded_new > 0) refreshRecordsUI();
           }
         } catch (e) {}
       }
-      if (camActive) requestAnimationFrame(() => setTimeout(detectLoop, 15));
+      if (camActive) requestAnimationFrame(detectLoop);
     };
-    setTimeout(detectLoop, 250);
+    setTimeout(detectLoop, 180);
   } catch (err) {
-    alert('Could not open webcam: ' + err.message);
+    alert('Camera access error: ' + err.message);
   }
 }
 
 async function sendStaticImage(b64Data, sourceName) {
   stopWebcamIfActive();
-  const fdConf = document.getElementById('fdConf').value / 100.0;
-  const akConf = document.getElementById('akConf').value / 100.0;
-  document.getElementById('perfStats').innerText = 'Running ML Ensemble inference...';
+  document.getElementById('perfStats').innerText = 'Analyzing image...';
   const res = await fetch('/api/detect', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ image_b64: b64Data, conf_fd: fdConf, conf_ak: akConf, source: sourceName })
+    body: JSON.stringify({
+      image_b64: b64Data,
+      source: sourceName,
+      conf_fd: document.getElementById('fdConf').value / 100.0,
+      conf_ak: document.getElementById('akConf').value / 100.0,
+      conf_man: document.getElementById('mnConf').value / 100.0,
+      auto_record: document.getElementById('autoRecord').checked,
+      kit_session: document.getElementById('kitSession').value
+    })
   });
   const out = await res.json();
   if (out.annotated_b64) {
+    latestDetections = out.detections || [];
     const img = document.getElementById('resultImg');
     img.src = 'data:image/jpeg;base64,' + out.annotated_b64;
     img.style.display = 'block';
     document.getElementById('placeholder').style.display = 'none';
     document.getElementById('perfStats').innerText =
-      `Inference: ${out.inference_ms} ms | Evaluated ${out.proposals} candidate regions | Found ${out.detections.length} object(s)`;
-    updateDetList(out.detections);
+      `Analyzed in ${out.inference_ms} ms | Found ${latestDetections.length} item(s)`;
+    if (latestDetections.length > 0) updateKitChecklistUI(latestDetections);
+    if (out.recorded_new > 0) refreshRecordsUI();
   }
 }
 
@@ -381,19 +680,23 @@ dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag
 async function runSample() {
   stopWebcamIfActive();
   const name = document.getElementById('sampleSelect').value;
-  const fdConf = document.getElementById('fdConf').value / 100.0;
-  const akConf = document.getElementById('akConf').value / 100.0;
-  document.getElementById('perfStats').innerText = 'Running sample ' + name + '...';
-  const res = await fetch(`/api/run_sample?name=${encodeURIComponent(name)}&conf_fd=${fdConf}&conf_ak=${akConf}`);
+  const fd = document.getElementById('fdConf').value / 100.0;
+  const ak = document.getElementById('akConf').value / 100.0;
+  const mn = document.getElementById('mnConf').value / 100.0;
+  const ar = document.getElementById('autoRecord').checked ? 1 : 0;
+  const ks = encodeURIComponent(document.getElementById('kitSession').value);
+  const res = await fetch(`/api/run_sample?name=${encodeURIComponent(name)}&conf_fd=${fd}&conf_ak=${ak}&conf_man=${mn}&auto_record=${ar}&kit_session=${ks}`);
   const out = await res.json();
   if (out.annotated_b64) {
+    latestDetections = out.detections || [];
     const img = document.getElementById('resultImg');
     img.src = 'data:image/jpeg;base64,' + out.annotated_b64;
     img.style.display = 'block';
     document.getElementById('placeholder').style.display = 'none';
     document.getElementById('perfStats').innerText =
-      `Inference: ${out.inference_ms} ms | Evaluated ${out.proposals} candidate regions | Found ${out.detections.length} object(s)`;
-    updateDetList(out.detections);
+      `Sample analyzed in ${out.inference_ms} ms | Found ${latestDetections.length} item(s)`;
+    if (latestDetections.length > 0) updateKitChecklistUI(latestDetections);
+    if (out.recorded_new > 0) refreshRecordsUI();
   }
 }
 </script>
@@ -402,57 +705,68 @@ async function runSample() {
 """
 
 
-def run_static_detection(img_bgr, conf_fd, conf_ak, source_name):
+def run_static_detection(img_bgr, conf_fd, conf_ak, conf_man, source_name, auto_record=False, kit_session="KIT-001"):
     t0 = time.perf_counter()
-    dets, n_props = detect_objects_in_image(img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak)
+    dets, n_props = detect_objects_in_image(
+        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man
+    )
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
-    vis = annotate_frame(img_bgr, dets)
-    _, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    vis = annotate_frame_v4(img_bgr, dets)
+    _, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     b64_out = base64.b64encode(buf.tobytes()).decode("ascii")
-    if dets:
-        log_detection_event(LOG_PATH, source_name, dets)
 
+    rec_count = insert_recorded_items(dets, source_name, kit_session) if (auto_record and dets) else 0
     return {
         "inference_ms": dt_ms,
         "proposals": n_props,
         "detections": dets,
+        "recorded_new": rec_count,
         "annotated_b64": b64_out,
     }
 
 
-def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak):
-    global PREV_WEBCAM_DETS, LAST_LOG_TS
+def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_ak, conf_man, auto_record=True, kit_session="KIT-001"):
+    global PREV_WEBCAM_DETS
     t0 = time.perf_counter()
-    raw_dets, n_props = detect_objects_in_image(img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak)
+    raw_dets, n_props = detect_objects_in_image(
+        img_bgr, MODEL_BUNDLE, conf_thresh_fd=conf_fd, conf_thresh_ak=conf_ak, conf_thresh_man=conf_man, max_scan_dim=360
+    )
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     h, w = img_bgr.shape[:2]
-    sx = float(orig_w) / float(w)
-    sy = float(orig_h) / float(h)
+    sx, sy = float(orig_w) / float(w), float(orig_h) / float(h)
     for d in raw_dets:
         x1, y1, x2, y2 = d["bbox"]
         d["bbox"] = [int(round(x1 * sx)), int(round(y1 * sy)), int(round(x2 * sx)), int(round(y2 * sy))]
 
-    # 2-frame temporal consistency filter for rock-solid live camera stability
+    # Instantaneous single-frame boxing for high-confidence targets (>= 82%), 2-frame debounce for borderline targets
     stable_dets = []
     for d in raw_dets:
-        if d["confidence"] >= 0.90 or any(
-            p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.30
+        if d["confidence"] >= 0.82 or any(
+            p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.25
             for p in PREV_WEBCAM_DETS
         ):
             stable_dets.append(d)
     PREV_WEBCAM_DETS = raw_dets
 
-    now = time.time()
-    if stable_dets and (now - LAST_LOG_TS >= 1.5):
-        log_detection_event(LOG_PATH, "live_webcam", stable_dets)
-        LAST_LOG_TS = now
+    rec_count = 0
+    if auto_record and stable_dets:
+        now = time.time()
+        to_record = []
+        for d in stable_dets:
+            cid = int(d["class_id"])
+            if now - LAST_AUTO_RECORD_BY_CLASS.get(cid, 0.0) >= 4.0:
+                to_record.append(d)
+                LAST_AUTO_RECORD_BY_CLASS[cid] = now
+        if to_record:
+            rec_count = insert_recorded_items(to_record, "live_camera", kit_session)
 
     return {
         "inference_ms": dt_ms,
         "proposals": n_props,
         "detections": stable_dets,
+        "recorded_new": rec_count,
     }
 
 
@@ -484,64 +798,81 @@ class DetectorHandler(BaseHTTPRequestHandler):
         if parsed.path == "/":
             raw = HTML_PAGE.encode("utf-8")
             self.send_response(200)
+            self._send_cors_headers()
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-            self.send_header("Pragma", "no-cache")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+        elif parsed.path == "/api/health":
+            self._send_json({"status": "ok", "engine": "v4.0-ultrafast-3class", "classes": list(SHORT_LABELS.values())})
+        elif parsed.path == "/api/records":
+            self._send_json(query_records_summary(limit=30))
+        elif parsed.path == "/api/records/csv":
+            csv_data = export_records_csv().encode("utf-8")
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="wika_recorded_items.csv"')
+            self.send_header("Content-Length", str(len(csv_data)))
+            self.end_headers()
+            self.wfile.write(csv_data)
         elif parsed.path == "/api/samples":
             samples = []
-            if os.path.exists(CALIB_DIR):
-                samples.extend([f"calib/{f}" for f in sorted(os.listdir(CALIB_DIR)) if f.endswith(".jpg")])
-            if os.path.exists(SYNTH_DIR):
-                samples.extend([f"multi/{f}" for f in sorted(os.listdir(SYNTH_DIR)) if f.endswith(".jpg")])
-            if os.path.exists(RAW_DIR):
-                samples.extend([f"raw/{f}" for f in sorted(os.listdir(RAW_DIR)) if f.endswith(".jpg")])
+            for prefix, dpath in [("multi", SYNTH_DIR), ("kit", KIT_DIR), ("calib", CALIB_DIR), ("raw", RAW_DIR)]:
+                if os.path.exists(dpath):
+                    samples.extend([f"{prefix}/{f}" for f in sorted(os.listdir(dpath)) if f.endswith(".jpg")])
             self._send_json({"samples": samples})
         elif parsed.path == "/api/run_sample":
             qs = parse_qs(parsed.query)
             name = qs.get("name", [""])[0]
             conf_fd = float(qs.get("conf_fd", ["0.78"])[0])
             conf_ak = float(qs.get("conf_ak", ["0.72"])[0])
-            if name.startswith("calib/"):
-                folder = CALIB_DIR
-            elif name.startswith("multi/"):
-                folder = SYNTH_DIR
-            else:
-                folder = RAW_DIR
-            fpath = os.path.join(folder, os.path.basename(name))
-            img = cv2.imread(fpath)
+            conf_man = float(qs.get("conf_man", ["0.75"])[0])
+            auto_rec = qs.get("auto_record", ["0"])[0] == "1"
+            kit_sess = qs.get("kit_session", ["KIT-001"])[0]
+            folder_map = {"kit/": KIT_DIR, "calib/": CALIB_DIR, "multi/": SYNTH_DIR, "raw/": RAW_DIR}
+            folder = next((v for k, v in folder_map.items() if name.startswith(k)), RAW_DIR)
+            img = cv2.imread(os.path.join(folder, os.path.basename(name)))
             if img is None:
                 self._send_json({"error": "Sample not found"}, 404)
                 return
-            self._send_json(run_static_detection(img, conf_fd, conf_ak, os.path.basename(name)))
-        elif parsed.path == "/api/health":
-            self._send_json({"status": "ok", "engine": "v3.1-calibrated", "port": 8098})
+            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_man, os.path.basename(name), auto_rec, kit_sess))
         else:
             self.send_response(404)
             self.end_headers()
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+
+        if self.path == "/api/records/clear":
+            clear_all_records()
+            self._send_json({"cleared": True})
+            return
+        if self.path == "/api/record_manual":
+            n = insert_recorded_items(body.get("detections", []), body.get("source", "manual"), body.get("kit_session", "KIT-001"))
+            self._send_json({"recorded": n})
+            return
+
         raw_bytes = base64.b64decode(body["image_b64"])
-        arr = np.frombuffer(raw_bytes, dtype=np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        img = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
         if img is None:
             self._send_json({"error": "Invalid image"}, 400)
             return
 
         conf_fd = float(body.get("conf_fd", 0.78))
-        conf_ak = float(body.get("conf_ak", 0.78))
+        conf_ak = float(body.get("conf_ak", 0.72))
+        conf_man = float(body.get("conf_man", 0.75))
+        auto_rec = bool(body.get("auto_record", True))
+        kit_sess = str(body.get("kit_session", "KIT-001"))
 
         if self.path == "/api/detect_boxes":
             orig_w = int(body.get("orig_w", img.shape[1]))
             orig_h = int(body.get("orig_h", img.shape[0]))
-            self._send_json(run_webcam_boxes_only(img, orig_w, orig_h, conf_fd, conf_ak))
+            self._send_json(run_webcam_boxes_only(img, orig_w, orig_h, conf_fd, conf_ak, conf_man, auto_rec, kit_sess))
         elif self.path == "/api/detect":
-            src = body.get("source", "uploaded_image")
-            self._send_json(run_static_detection(img, conf_fd, conf_ak, src))
+            self._send_json(run_static_detection(img, conf_fd, conf_ak, conf_man, body.get("source", "upload"), auto_rec, kit_sess))
         else:
             self.send_response(404)
             self.end_headers()
@@ -559,14 +890,14 @@ class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
 def main():
     default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
     default_port = int(os.environ.get("PORT", "8098"))
-    parser = argparse.ArgumentParser(description="Real-Time Zero-Lag Local & Cloud Dashboard (v3.1)")
+    parser = argparse.ArgumentParser(description="WIKA v4 Ultra-Fast 3-Class ML Web App & Item Recorder")
     parser.add_argument("--host", default=default_host)
     parser.add_argument("--port", type=int, default=default_port)
     args = parser.parse_args()
 
     server = ExclusiveThreadingHTTPServer((args.host, args.port), DetectorHandler)
     print("\n============================================================")
-    print(" WIKA ML Detector v3.1 (60 FPS Zero-Lag) running at:")
+    print(" WIKA ML Kit Inspector v4 (Ultra-Fast 3-Class + Recorder):")
     print(f"   http://{args.host}:{args.port}")
     print("============================================================\n")
     server.serve_forever()
