@@ -14,4 +14,7 @@ outputs/*.db
 data/yolo_dataset/
 data/ml_features/roi_features_dataset.npz
 data/ml_features/roi_features_v3.npz
+outputs/approved_sets/
+outputs/segmentation_v8/
+models/Ultralytics/
 *.ipynb

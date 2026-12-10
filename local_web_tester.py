@@ -47,6 +47,7 @@ from ml_detector_core import (
 )
 
 MODEL_PATH = os.path.join(SCRIPT_DIR, "models", "wika_ml_detector.joblib")
+PIXEL_NPZ_V8 = os.path.join(SCRIPT_DIR, "data", "ml_features", "pixel_seg_v8.npz")
 FEATURES_NPZ_V6 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v6.npz")
 FEATURES_NPZ_V5 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v5.npz")
 FEATURES_NPZ_V4 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v4.npz")
@@ -285,6 +286,9 @@ def load_or_rebuild_cloud_model():
             if bundle.get("feature_dim") == 416:
                 mdl = bundle.get("fast_model", bundle["best_model"])
                 _ = mdl.predict_proba(np.zeros((1, 416), dtype=np.float32))
+                pix_mdl = bundle.get("pixel_seg_model")
+                if pix_mdl is not None:
+                    _ = pix_mdl.predict_proba(np.zeros((1, 36), dtype=np.float32))
                 ver = bundle.get("calibration_version") or bundle.get("version") or "v8.3-hybrid-locateanything"
                 print(f"Loaded WIKA 6-Class Hybrid Segmentation ML model ({ver}) from {MODEL_PATH}")
                 return attach_locateanything_engine(bundle)
@@ -296,18 +300,28 @@ def load_or_rebuild_cloud_model():
         raise RuntimeError("Model features .npz not found!")
 
     from sklearn.ensemble import HistGradientBoostingClassifier
+    pix_mdl = None
+    if os.path.exists(PIXEL_NPZ_V8):
+        parr = np.load(PIXEL_NPZ_V8)
+        pix_mdl = HistGradientBoostingClassifier(
+            max_iter=105, learning_rate=0.09, max_depth=8, min_samples_leaf=14, l2_regularization=1.2, early_stopping=True, random_state=42
+        )
+        pix_mdl.fit(parr["X"], parr["y"])
+
     arr = np.load(npz_path)
     X, y = arr["X"], arr["y"]
     hgb = HistGradientBoostingClassifier(
-        max_iter=300, learning_rate=0.07, max_depth=9, min_samples_leaf=8, l2_regularization=1.2, early_stopping=True, random_state=42
+        max_iter=180, learning_rate=0.09, max_depth=9, min_samples_leaf=8, l2_regularization=1.2, early_stopping=True, random_state=42
     )
     hgb.fit(X, y)
     bundle = {
+        "pixel_seg_model": pix_mdl,
         "fast_model": hgb,
         "best_model": hgb,
-        "class_names": CLASS_NAMES,
+        "classes": CLASS_NAMES,
         "short_labels": SHORT_LABELS,
         "feature_dim": int(X.shape[1]),
+        "pixel_feature_dim": 36,
         "calibration_version": "8.3-cloud-native-hybrid",
     }
     try:
