@@ -136,7 +136,7 @@
 
     <div style="display:flex;gap:8px;margin-top:10px">
       <button class="secondary" style="margin:0" onclick="window.open(ML_API + '/api/records/csv')">Export CSV</button>
-      <button class="secondary" style="margin:0;background:#7f1d1d" onclick="resetSetCounter()">Reset Count</button>
+      <button class="secondary" style="margin:0;background:#7f1d1d" onclick="resetSetCounter()">Reset All Data (0)</button>
     </div>
 
     <div class="kpis">
@@ -210,7 +210,7 @@
 
 <script>
 const ML_API = 'http://127.0.0.1:8098';
-let camStream = null, camActive = false, lastSqlLogTs = 0;
+let camStream = null, camActive = false, lastSqlLogTs = 0, resetLockUntil = 0;
 const sendCanvas = document.createElement('canvas');
 
 const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: '#38bdf8', 5: '#14b8a6'};
@@ -306,17 +306,34 @@ async function armNextSet() {
 }
 
 async function resetSetCounter() {
-  if (!confirm('Reset Approved Sets counter and MySQL approved_sets archive?')) return;
+  if (!confirm('Reset ALL data (Approved Sets, All 6 Part Counters, MySQL Logs & Screenshots) back to 0?')) return;
+  resetLockUntil = Date.now() + 2400;
+  lastSqlLogTs = Date.now() + 2400;
   try { await fetch(ML_API + '/api/qc/reset_sets', { method: 'POST' }); } catch (e) {}
+  try { await fetch(ML_API + '/api/records/clear', { method: 'POST' }); } catch (e) {}
   try {
     await fetch('api_log.php', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ action: 'reset_approved_sets' })
+      body: JSON.stringify({ action: 'reset_all' })
     });
   } catch (e) {}
-  checkStatusAndLoadLogs();
-  armNextSet();
+
+  ['approvedSetsNum', 'archCount', 'fdCount', 'plateCount', 'akCovCount', 'akBareCount', 'onlyCovCount', 'mnCount'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '0';
+  });
+  document.getElementById('shotsGrid').innerHTML = '<div style="color:#64748b;font-size:0.85rem">All data reset to 0 — show all 3 parts then Front Plate to approve SET-001.</div>';
+  document.getElementById('sqlRows').innerHTML = '<tr><td colspan="6" style="color:#64748b">No detections logged yet (all data reset to 0).</td></tr>';
+  await applyQcStatusUI({
+    light: 'RED',
+    step: 1,
+    saw_no_plate: false,
+    approved_count: 0,
+    checks: {flow_detector: false, front_plate: false, allen_with_cover: false, manual: false},
+    status_message: 'ALL DATA RESET TO 0 — STEP 1/2: DETECT ALL 3 PARTS FIRST FOR SET-001'
+  });
+  await checkStatusAndLoadLogs();
 }
 
 let autoStartAttempted = false;
@@ -401,6 +418,7 @@ setInterval(checkStatusAndLoadLogs, 4000);
 async function logToMySQL(source, detections) {
   if (!detections || detections.length === 0) return;
   const now = Date.now();
+  if (now < resetLockUntil) return;
   if (source === 'live_webcam' && now - lastSqlLogTs < 2000) return;
   lastSqlLogTs = now;
   await fetch('api_log.php', {
@@ -496,7 +514,7 @@ async function toggleWebcam() {
           })
         });
         const out = await res.json();
-        if (camActive) {
+        if (camActive && Date.now() >= resetLockUntil) {
           drawOverlay(video, out.detections || [], out.inference_ms, out.qc_set);
           await applyQcStatusUI(out.qc_set, 'live_webcam');
           document.getElementById('perfStats').textContent = `ML Latency: ${out.inference_ms} ms | Targets: ${(out.detections||[]).length}`;

@@ -479,5 +479,10 @@
       "label": "flow_detector",
       "bbox": [82, 270, 344, 492]
     }
-  ]
+  ],
+  "audit_13_webcam_front_plate.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 392, 424]},
+    {"class_id": 5, "label": "front_plate", "bbox": [0, 245, 344, 424]}
+  ],
+  "audit_14_desk_phone_corner_NEG.jpg": []
 }

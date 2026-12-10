@@ -28,9 +28,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $payload = json_decode($raw, true);
     $action = isset($payload["action"]) ? $payload["action"] : "log_detections";
 
-    if ($action === "reset_approved_sets") {
+    if ($action === "reset_approved_sets" || $action === "reset_all") {
+        @$db->query("TRUNCATE TABLE approved_sets");
+        @$db->query("TRUNCATE TABLE detection_logs");
         $db->query("DELETE FROM approved_sets");
-        echo json_encode(["mysql_ok" => true, "reset" => true]);
+        $db->query("DELETE FROM detection_logs");
+        foreach (glob($APPROVED_DIR . "/*.jpg") as $f) {
+            @unlink($f);
+        }
+        echo json_encode([
+            "mysql_ok" => true,
+            "reset" => true,
+            "approved_count" => 0,
+            "counts" => ["fd" => 0, "plate" => 0, "ak_cov" => 0, "ak_bare" => 0, "only_cov" => 0, "mn" => 0]
+        ]);
         exit;
     }
 

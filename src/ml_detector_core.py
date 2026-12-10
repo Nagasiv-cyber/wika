@@ -147,8 +147,8 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
 
     per_class_kept = []
     for cid in TARGET_CLASS_IDS:
-        c_cont = 0.44
-        c_iou = 0.18 if cid in (1, 3) else (0.22 if cid == 4 else (0.26 if cid == 0 else iou_thresh))
+        c_cont = 0.36 if cid in (4, 5) else 0.44
+        c_iou = 0.15 if cid in (1, 3, 4, 5) else (0.26 if cid == 0 else iou_thresh)
         if cid in (1, 3):
             cls_dets = sorted(
                 [d for d in detections if d["class_id"] == cid],
@@ -269,15 +269,15 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
     elif mode == "packed_shadow":
         skin_m = compute_skin_mask(bgr)
         cond = (
-            ((H <= 11) | (H >= 168))
-            & (S >= 50)
-            & (V >= 20)
-            & ((r - g) >= 15)
-            & ((r - b) >= 18)
-            & (r * 100 >= (b + 1) * 122)
-            & (A >= 135)
+            ((H <= 12) | (H >= 166))
+            & (S >= 44)
+            & (V >= 16)
+            & ((r - g) >= 12)
+            & ((r - b) >= 12)
+            & (r * 100 >= (b + 1) * 118)
+            & (A >= 133)
             & ((A - B_lab) >= 0)
-            & (B_lab >= 128)
+            & (B_lab >= 126)
             & (~skin_m)
         )
     else:
@@ -335,6 +335,7 @@ def _propose_red_housings(img_bgr, hsv, lab):
     min_side = max(11, int(min(h, w) * 0.024))
     min_area = min_side * min_side
 
+    major_red_blocks = []
     for mode in ["standard", "strict", "packed_shadow", "webcam_haze"]:
         rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode=mode)
         if np.count_nonzero(rmask) < min_area // 2:
@@ -353,8 +354,10 @@ def _propose_red_housings(img_bgr, hsv, lab):
                     continue
                 if mode == "webcam_haze" and area < min_area * 6:
                     continue
+                if area >= min_area * 4 and mode != "webcam_haze":
+                    major_red_blocks.append([x, y, x + bw, y + bh, area])
                 aspect = bw / float(bh)
-                if 0.35 <= aspect <= 2.4:
+                if 0.32 <= aspect <= 2.5:
                     px, py = int(bw * 0.04), int(bh * 0.04)
                     if mode in ("packed_shadow", "webcam_haze"):
                         # Include gray conduit top plate first when viewing packed Flow Detector from top/angle
@@ -377,73 +380,148 @@ def _propose_red_housings(img_bgr, hsv, lab):
                                 ys_s, xs_s = np.where(sub_m > 0)
                                 if len(ys_s) > min_area // 2:
                                     proposals.append(clip_box([sx1 + int(xs_s.min()), y + int(ys_s.min()), sx1 + int(xs_s.max()), y + int(ys_s.max())], w, h))
+
+    # Bridge crimson housing halves split across a large macro silver Front Plate!
+    if len(major_red_blocks) >= 2:
+        top_r = sorted(major_red_blocks, key=lambda b: b[4], reverse=True)[:6]
+        for ia in range(len(top_r)):
+            for ib in range(ia + 1, len(top_r)):
+                ba, bb = top_r[ia], top_r[ib]
+                gx = max(0, max(ba[0], bb[0]) - min(ba[2], bb[2]))
+                gy = max(0, max(ba[1], bb[1]) - min(ba[3], bb[3]))
+                if gx <= int(0.38 * w) and gy <= int(0.42 * h):
+                    ux1, uy1 = min(ba[0], bb[0]), min(ba[1], bb[1])
+                    ux2, uy2 = max(ba[2], bb[2]), max(ba[3], bb[3])
+                    uasp = (ux2 - ux1) / float(max(1, uy2 - uy1))
+                    if 0.35 <= uasp <= 2.4:
+                        proposals.append(clip_box([ux1, uy1, ux2, uy2], w, h))
     return proposals
 
 
 def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
     """
-    Fast Metallic Front Specification Plate ('WIKA FSFD 4') Proposer (<1.5 ms):
-      - Searches inside detected red Flow Detector housings for neutral silver/gray rectangular nameplates
-        that have solid crimson red housing above them (strictly distinguishing front plates from top 'TESTED' conduit end-plates!).
+    Universal Multi-Angle, 3D-Tilted, Macro & Glare-Invariant Front Plate ('WIKA FSFD 4') Proposer:
+      - Searches all quadrants (upright, 45-deg rotated, 3D side-angled, bottom-tilted, macro close-up)
+        using both achromatic metallic reflectance AND engraved specification typography clusters,
+        requiring crimson red housing around the plate's outer ring!
     """
     h, w = img_bgr.shape[:2]
-    if not red_proposals:
-        return []
+    gray_full = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
     rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="standard") > 0
-    rmask_pack = (compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="packed_shadow") > 0) | (
-        compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="webcam_haze") > 0
+    rmask_pack = (
+        rmask
+        | (compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="packed_shadow") > 0)
+        | (compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="webcam_haze") > 0)
     )
     plate_props = []
 
-    checked_housings = deduplicate_boxes(red_proposals, iou_thresh=0.55, max_keep=8)
+    checked_housings = deduplicate_boxes(red_proposals, iou_thresh=0.55, max_keep=10) if red_proposals else []
     for rx1, ry1, rx2, ry2 in checked_housings:
         rw, rh = rx2 - rx1, ry2 - ry1
-        if rw < 36 or rh < 44:
+        if rw < 34 or rh < 40:
             continue
         sub_s = S[ry1:ry2, rx1:rx2]
         sub_v = V[ry1:ry2, rx1:rx2]
+        sub_g = gray_full[ry1:ry2, rx1:rx2]
         sub_r = rmask[ry1:ry2, rx1:rx2]
         sub_rp = rmask_pack[ry1:ry2, rx1:rx2]
-        gray_metal = ((sub_s < 66) & (sub_v > 56) & (sub_v < 222) & (~sub_r)).astype(np.uint8) * 255
-        found_for_housing = False
-        for y_f1, y_f2, x_f1, x_f2 in [(0.44, 0.91, 0.10, 0.94), (0.44, 0.94, 0.10, 0.96)]:
-            if found_for_housing:
-                break
+        gray_metal = ((sub_s < 70) & (sub_v > 40) & (sub_v < 242) & (~sub_r)).astype(np.uint8) * 255
+        bh_sub = cv2.morphologyEx(sub_g, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
+        engraved = ((bh_sub > 11) & (sub_s < 70) & (sub_v > 40) & (~sub_r)).astype(np.uint8) * 255
+
+        for y_f1, y_f2, x_f1, x_f2 in [(0.42, 0.93, 0.08, 0.95), (0.0, 1.0, 0.0, 1.0), (0.36, 0.96, 0.34, 0.98)]:
             y_lo, y_hi = int(rh * y_f1), int(rh * y_f2)
             x_lo, x_hi = int(rw * x_f1), int(rw * x_f2)
             if y_hi <= y_lo + 10 or x_hi <= x_lo + 16:
                 continue
             raw_in = np.zeros_like(gray_metal)
             raw_in[y_lo:y_hi, x_lo:x_hi] = gray_metal[y_lo:y_hi, x_lo:x_hi]
-            for ko, kc in [((5, 5), (11, 15)), ((2, 2), (7, 11)), ((1, 1), (5, 9))]:
-                mask_in = cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones(ko, np.uint8))
-                mask_in = cv2.morphologyEx(mask_in, cv2.MORPH_CLOSE, np.ones(kc, np.uint8))
+            eng_in = np.zeros_like(engraved)
+            eng_in[y_lo:y_hi, x_lo:x_hi] = engraved[y_lo:y_hi, x_lo:x_hi]
 
+            cand_masks = [
+                cv2.morphologyEx(cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones((4, 4), np.uint8)), cv2.MORPH_CLOSE, np.ones((11, 15), np.uint8)),
+                cv2.morphologyEx(cv2.morphologyEx(raw_in, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)), cv2.MORPH_CLOSE, np.ones((7, 11), np.uint8)),
+                cv2.morphologyEx(eng_in, cv2.MORPH_CLOSE, np.ones((13, 19), np.uint8)),
+            ]
+            for mask_in in cand_masks:
                 nl, _, st, _ = cv2.connectedComponentsWithStats(mask_in)
                 for i in range(1, nl):
                     px, py, pw, ph, area = st[i]
-                    if pw < int(rw * 0.30) or ph < int(rh * 0.11) or area < int(0.038 * rw * rh):
+                    if pw < int(rw * 0.22) or ph < int(rh * 0.10) or area < int(0.030 * rw * rh):
+                        continue
+                    if pw > int(rw * 0.98) and ph > int(rh * 0.92):
                         continue
                     asp = pw / float(max(1, ph))
-                    if not (1.15 <= asp <= 3.35):
+                    if not (0.68 <= asp <= 3.65):
                         continue
-                    ay1 = max(0, py - int(ph * 1.15))
+                    ay1 = max(0, py - int(ph * 1.10))
                     red_above = float(sub_rp[ay1:max(ay1 + 3, py), px:px + pw].mean())
+                    ox1, oy1 = max(0, px - max(4, int(pw * 0.20))), max(0, py - max(4, int(ph * 0.28)))
+                    ox2, oy2 = min(rw, px + pw + max(4, int(pw * 0.20))), min(rh, py + ph + max(4, int(ph * 0.28)))
+                    outer_area = max(1, (ox2 - ox1) * (oy2 - oy1) - pw * ph)
+                    ring_red = float(max(0, int(sub_rp[oy1:oy2, ox1:ox2].sum()) - int(sub_rp[py:py + ph, px:px + pw].sum()))) / float(outer_area)
                     red_inside = float(sub_r[py:py + ph, px:px + pw].mean())
-                    if red_above >= 0.22 and red_inside <= 0.12:
-                        plate_props.append(clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h))
-                        found_for_housing = True
-        # Canonical lower-face silver plate check when outer plastic bag glare fragments connected components:
-        cy1, cy2 = int(rh * 0.63), int(rh * 0.90)
-        cx1, cx2 = int(rw * 0.13), int(rw * 0.89)
-        if cy2 > cy1 + 10 and cx2 > cx1 + 18:
-            gm_frac = float((gray_metal[cy1:cy2, cx1:cx2] > 0).mean())
-            ra_frac = float(sub_rp[int(rh * 0.32):cy1, cx1:cx2].mean())
-            ri_frac = float(sub_r[cy1:cy2, cx1:cx2].mean())
-            if gm_frac >= 0.48 and ra_frac >= 0.30 and ri_frac <= 0.18:
-                plate_props.append(clip_box([rx1 + cx1, ry1 + cy1, rx1 + cx2, ry1 + cy2], w, h))
-    return plate_props
+                    if (red_above >= 0.20 or ring_red >= 0.15) and red_inside <= 0.20:
+                        b_tight = clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h)
+                        plate_props.append(b_tight)
+                        pad_x, pad_y = int(pw * 0.08), int(ph * 0.10)
+                        plate_props.append(clip_box([rx1 + px - pad_x, ry1 + py - pad_y, rx1 + px + pw + pad_x, ry1 + py + ph + pad_y], w, h))
+
+        # Canonical lower-face & 3D right-face silver plate checks under heavy plastic bag crease glare:
+        for cy1_f, cy2_f, cx1_f, cx2_f in [(0.62, 0.91, 0.12, 0.90), (0.60, 0.93, 0.42, 0.93), (0.20, 0.62, 0.14, 0.92)]:
+            cy1, cy2 = int(rh * cy1_f), int(rh * cy2_f)
+            cx1, cx2 = int(rw * cx1_f), int(rw * cx2_f)
+            if cy2 > cy1 + 10 and cx2 > cx1 + 16:
+                gm_frac = float((gray_metal[cy1:cy2, cx1:cx2] > 0).mean())
+                ri_frac = float(sub_r[cy1:cy2, cx1:cx2].mean())
+                ox1, oy1 = max(0, cx1 - 8), max(0, cy1 - 12)
+                ox2, oy2 = min(rw, cx2 + 8), min(rh, cy2 + 12)
+                oa = max(1, (ox2 - ox1) * (oy2 - oy1) - (cx2 - cx1) * (cy2 - cy1))
+                r_ring = float(max(0, int(sub_rp[oy1:oy2, ox1:ox2].sum()) - int(sub_rp[cy1:cy2, cx1:cx2].sum()))) / float(oa)
+                if gm_frac >= 0.44 and r_ring >= 0.22 and ri_frac <= 0.20:
+                    plate_props.append(clip_box([rx1 + cx1, ry1 + cy1, rx1 + cx2, ry1 + cy2], w, h))
+
+    # Standalone Full-Frame Macro / 45-Deg Rotated Front Plate Proposer (also synthesizes parent macro red housing!):
+    if np.count_nonzero(rmask_pack) >= int(0.03 * w * h):
+        full_gm = ((S < 70) & (V > 40) & (V < 240) & (~rmask)).astype(np.uint8) * 255
+        bh_full = cv2.morphologyEx(gray_full, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
+        full_eng = ((bh_full > 11) & (S < 68) & (V > 40) & (~rmask)).astype(np.uint8) * 255
+        for fm in [
+            cv2.morphologyEx(cv2.morphologyEx(full_gm, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), cv2.MORPH_CLOSE, np.ones((9, 13), np.uint8)),
+            cv2.morphologyEx(full_eng, cv2.MORPH_CLOSE, np.ones((15, 21), np.uint8)),
+        ]:
+            nl_f, _, st_f, _ = cv2.connectedComponentsWithStats(fm)
+            for i in range(1, nl_f):
+                px, py, pw, ph, area = st_f[i]
+                if area < int(0.024 * w * h) or area > int(0.68 * w * h):
+                    continue
+                asp = pw / float(max(1, ph))
+                if not (0.68 <= asp <= 3.65):
+                    continue
+                ox1, oy1 = max(0, px - max(8, int(pw * 0.22))), max(0, py - max(8, int(ph * 0.28)))
+                ox2, oy2 = min(w, px + pw + max(8, int(pw * 0.22))), min(h, py + ph + max(8, int(ph * 0.28)))
+                oa = max(1, (ox2 - ox1) * (oy2 - oy1) - pw * ph)
+                r_ring = float(max(0, int(rmask_pack[oy1:oy2, ox1:ox2].sum()) - int(rmask_pack[py:py + ph, px:px + pw].sum()))) / float(oa)
+                r_in = float(rmask[py:py + ph, px:px + pw].mean())
+                if r_ring >= 0.16 and r_in <= 0.18:
+                    pbox = clip_box([px, py, px + pw, py + ph], w, h)
+                    plate_props.append(pbox)
+                    pad_x, pad_y = int(pw * 0.08), int(ph * 0.10)
+                    plate_props.append(clip_box([px - pad_x, py - pad_y, px + pw + pad_x, py + ph + pad_y], w, h))
+                    # Synthesize full macro Flow Detector box around this plate + surrounding crimson housing!
+                    sx1, sy1 = max(0, px - int(pw * 0.55)), max(0, py - int(ph * 1.15))
+                    sx2, sy2 = min(w, px + pw + int(pw * 0.55)), min(h, py + ph + int(ph * 0.95))
+                    ys_r, xs_r = np.where(rmask_pack[sy1:sy2, sx1:sx2])
+                    if len(xs_r) >= 40:
+                        ux1 = min(px, sx1 + int(xs_r.min()))
+                        uy1 = min(py, sy1 + int(ys_r.min()))
+                        ux2 = max(px + pw, sx1 + int(xs_r.max()))
+                        uy2 = max(py + ph, sy1 + int(ys_r.max()))
+                        red_proposals.append(clip_box([ux1, uy1, ux2, uy2], w, h))
+
+    return deduplicate_boxes(plate_props, iou_thresh=0.68, max_keep=22)
 
 
 def _propose_cover_pouches(img_bgr, gray, hsv):
@@ -791,8 +869,8 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544):
     if include_grid:
         props.extend(_propose_multiscale_windows(scan_img))
 
-    dedup_thr = 0.85 if include_grid else 0.73
-    max_k = 165 if include_grid else 132
+    dedup_thr = 0.85 if include_grid else 0.72
+    max_k = 175 if include_grid else 105
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -1055,10 +1133,10 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
 
     # 4 Dedicated Silver Metallic Front Plate ('WIKA FSFD 4') Features (indices 412..415)
     S64, V64 = hsv_64[:, :, 1], hsv_64[:, :, 2]
-    silver_core = ((S64[10:54, 10:54] < 64) & (V64[10:54, 10:54] > 58) & (V64[10:54, 10:54] < 185)).mean()
-    # Red crimson outer rim on 64x64 patch (front plate sits directly on red housing!)
+    silver_core = ((S64[10:54, 10:54] < 70) & (V64[10:54, 10:54] > 40) & (V64[10:54, 10:54] < 245)).mean()
+    # Red crimson outer rim on 64x64 patch (front plate sits directly on red housing, including shadowed/hazy bag views!)
     H64 = hsv_64[:, :, 0]
-    red64 = (((H64 <= 12) | (H64 >= 165)) & (S64 >= 75) & (V64 >= 30))
+    red64 = (((H64 <= 13) | (H64 >= 163)) & (S64 >= 36) & (V64 >= 20))
     rim_mask = np.ones((64, 64), dtype=bool)
     rim_mask[8:56, 8:56] = False
     plate_red_rim = float(red64[rim_mask].mean())
@@ -1293,8 +1371,8 @@ def detect_objects_in_image(
             (box[0] <= int(0.03 * w_img) or box[2] >= int(0.95 * w_img)) and aspect < 0.32 and h_box > 0.30 * h_img
         )
 
-        # Class 0: Fire Sprinkler Flow Detector — supports crisp & hazy-webcam packed housings while rejecting skin & purple walls!
-        if cid == 0 and conf >= conf_thresh_fd:
+        # Class 0: Fire Sprinkler Flow Detector — supports crisp, dark-macro & hazy-webcam packed housings while rejecting skin, purple walls & tiny corner slivers!
+        if cid == 0 and conf >= conf_thresh_fd and not (w_box < 0.11 * w_img and h_box < 0.11 * h_img):
             roi_48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
             hsv_48 = cv2.cvtColor(roi_48, cv2.COLOR_BGR2HSV)
             lab_48 = cv2.cvtColor(roi_48, cv2.COLOR_BGR2LAB)
@@ -1304,15 +1382,18 @@ def detect_objects_in_image(
             hazy_red_frac = float(
                 (compute_industrial_red_mask(roi_48, hsv=hsv_48, lab=lab_48, mode="webcam_haze") > 0).mean()
             )
+            packed_red_frac = float(
+                (compute_industrial_red_mask(roi_48, hsv=hsv_48, lab=lab_48, mode="packed_shadow") > 0).mean()
+            )
             has_valid_red = (
-                ((red_total >= 0.14 or red_strict_total >= 0.05) and red_strict_total >= 0.045)
+                ((red_total >= 0.12 or red_strict_total >= 0.04) and (red_strict_total >= 0.035 or packed_red_frac >= 0.16))
                 or (hazy_red_frac >= 0.14 and conf >= max(conf_thresh_fd, 0.84) and skin_total <= 0.10)
             )
             if (
                 has_valid_red
-                and (skin_total <= 0.16 or red_strict_total >= 0.085)
+                and (skin_total <= 0.16 or red_strict_total >= 0.085 or packed_red_frac >= 0.25)
                 and purple_frac <= 0.18
-                and (0.35 <= aspect <= 2.4)
+                and (0.32 <= aspect <= 2.5)
             ):
                 det_obj = {
                     "class_id": 0,
@@ -1322,11 +1403,13 @@ def detect_objects_in_image(
                     "bbox": box,
                 }
                 raw_dets.append(det_obj)
-                fd_meta[tuple(box)] = (max(red_total, hazy_red_frac), red_top, red_bot, aspect)
+                fd_meta[tuple(box)] = (max(red_total, hazy_red_frac, packed_red_frac), red_top, red_bot, aspect)
 
         # Unified Zero-Gap Cover Pouch Decision (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover')
         elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
-            has_cover_cue = (pouch_yellow >= 0.06) or (pouch_sticker >= 0.075)
+            roi_p48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
+            dark_bezel_frac = float((cv2.cvtColor(roi_p48, cv2.COLOR_BGR2HSV)[:, :, 2] < 42).mean())
+            has_cover_cue = ((pouch_yellow >= 0.06) or (pouch_sticker >= 0.075)) and (dark_bezel_frac <= 0.45)
             if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.45):
                 is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
                 has_allen_bar = (
@@ -1402,14 +1485,14 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-        # Class 5: Metallic Silver Front Plate ('WIKA FSFD 4')
-        elif cid == 5 and conf >= conf_thresh_plate:
-            if silver_core >= 0.35 and red_total <= 0.56 and (1.15 <= aspect <= 3.35):
+        # Class 5: Metallic Silver Front Plate ('WIKA FSFD 4') — supports upright, 45-deg tilted, 3D foreshortened & glared views!
+        elif (cid == 5 and conf >= conf_thresh_plate) or (float(p[5]) >= max(0.38, conf_thresh_plate * 0.72) and float(fv[413]) >= 0.18 and silver_core >= 0.38):
+            if silver_core >= 0.26 and red_total <= 0.65 and (0.68 <= aspect <= 3.65):
                 raw_dets.append({
                     "class_id": 5,
                     "class_name": CLASS_NAMES[5],
                     "short_label": SHORT_LABELS[5],
-                    "confidence": conf,
+                    "confidence": max(conf if cid == 5 else 0.0, min(0.99, float(p[5]) + 0.35 * float(p[4]))),
                     "bbox": box,
                 })
 
@@ -1434,24 +1517,141 @@ def detect_objects_in_image(
             clean_fds.append(f)
     kept_dets = [d for d in kept_dets if d["class_id"] != 0] + clean_fds
 
-    # Enrich Flow Detector boxes with Front-Plate Verification Status!
-    plates = [d for d in kept_dets if d["class_id"] == 5]
+    # Invariant 1: A silver specification plate sitting INSIDE the crimson face of a Flow Detector is NEVER a loose paper Manual!
+    # Invariant 2: U-bolt hex nuts peeking directly beside a packed Flow Detector (<88% conf) are NEVER bare Allen keys!
+    fds_now = [d for d in kept_dets if d["class_id"] == 0]
+    pouches_now = [d for d in kept_dets if d["class_id"] == 1]
+    remapped_dets = []
+    for d in kept_dets:
+        if d["class_id"] == 2 and fds_now and d["confidence"] < 0.88:
+            ab = d["bbox"]
+            aw, ah = ab[2] - ab[0], ab[3] - ab[1]
+            acx, acy = 0.5 * (ab[0] + ab[2]), 0.5 * (ab[1] + ab[3])
+            is_ubolt_nut = False
+            for f in fds_now:
+                fb = f["bbox"]
+                fw, fh = fb[2] - fb[0], fb[3] - fb[1]
+                if max(aw, ah) < 0.42 * max(fw, fh) and (fb[1] - 0.15 * fh <= acy <= fb[3] + 0.15 * fh):
+                    if abs(acx - fb[0]) < 0.35 * fw or abs(acx - fb[2]) < 0.35 * fw or (fb[0] <= acx <= fb[2]):
+                        is_ubolt_nut = True
+                        break
+            if is_ubolt_nut:
+                continue
+
+        if d["class_id"] in (1, 3) and fds_now and d["confidence"] < 0.82:
+            pb = d["bbox"]
+            pa = max(1, (pb[2] - pb[0]) * (pb[3] - pb[1]))
+            if any(compute_intersection_area(pb, f["bbox"]) / float(pa) >= 0.75 for f in fds_now):
+                continue
+
+        if d["class_id"] == 4 and fds_now:
+            mb = d["bbox"]
+            ma = max(1, (mb[2] - mb[0]) * (mb[3] - mb[1]))
+            masp = (mb[2] - mb[0]) / float(max(1, mb[3] - mb[1]))
+            converted_to_plate = False
+            suppress_glare_manual = False
+            for f in fds_now:
+                fb = f["bbox"]
+                fa = max(1, (fb[2] - fb[0]) * (fb[3] - fb[1]))
+                inter = compute_intersection_area(mb, fb)
+                if (inter / float(ma)) >= 0.65 and d["confidence"] < 0.82:
+                    suppress_glare_manual = True
+                # Loose/tucked manuals sit ABOVE the U-bolt (inter/ma < 0.35), whereas a silver Front Plate sits INSIDE the red housing (inter/ma >= 0.72)!
+                if (inter / float(ma)) >= 0.74 and ma <= 0.68 * fa and (0.68 <= masp <= 3.65):
+                    ox1, oy1 = max(0, mb[0] - 12), max(0, mb[1] - 14)
+                    ox2, oy2 = min(w_img, mb[2] + 12), min(h_img, mb[3] + 14)
+                    sub_ring = img_bgr[oy1:oy2, ox1:ox2]
+                    ring_r = float((compute_industrial_red_mask(sub_ring, mode="packed_shadow") > 0).mean())
+                    if ring_r >= 0.14:
+                        remapped_dets.append({
+                            "class_id": 5,
+                            "class_name": CLASS_NAMES[5],
+                            "short_label": SHORT_LABELS[5],
+                            "confidence": d["confidence"],
+                            "bbox": mb,
+                        })
+                        converted_to_plate = True
+                        break
+            if converted_to_plate or suppress_glare_manual:
+                continue
+        remapped_dets.append(d)
+    kept_dets = class_aware_nms(remapped_dets, iou_thresh=nms_iou)
+
+    # Enrich Flow Detector boxes with Front-Plate Verification Status (strictly max 1 Front Plate per housing, excluding top 'TESTED' U-bolt conduit faces)!
+    plates = sorted([d for d in kept_dets if d["class_id"] == 5], key=lambda d: d["confidence"], reverse=True)
     valid_plates = []
+    claimed_fd_ids = set()
     fds = [d for d in kept_dets if d["class_id"] == 0]
 
     for pl in plates:
         pb = pl["bbox"]
+        pw_p, ph_p = pb[2] - pb[0], pb[3] - pb[1]
+        pa = max(1, pw_p * ph_p)
         pcx, pcy = 0.5 * (pb[0] + pb[2]), 0.5 * (pb[1] + pb[3])
-        # A valid Front Plate must sit on/inside a detected Flow Detector!
-        if any(f["bbox"][0] - 12 <= pcx <= f["bbox"][2] + 12 and f["bbox"][1] <= pcy <= f["bbox"][3] + 12 for f in fds):
+        matched_fd = None
+        matched_idx = -1
+        for f_idx, f in enumerate(fds):
+            fb = f["bbox"]
+            inter = compute_intersection_area(pb, fb)
+            gap_x = max(0, max(pb[0], fb[0]) - min(pb[2], fb[2]))
+            gap_y = max(0, max(pb[1], fb[1]) - min(pb[3], fb[3]))
+            if (
+                (fb[0] - 20 <= pcx <= fb[2] + 20 and fb[1] - 20 <= pcy <= fb[3] + 20)
+                or (inter / float(pa) >= 0.25)
+                or (gap_x <= int(0.18 * pw_p) and gap_y <= int(0.22 * ph_p))
+            ):
+                matched_fd = f
+                matched_idx = f_idx
+                break
+        if matched_fd is not None:
+            if matched_idx in claimed_fd_ids:
+                continue
+            fb = matched_fd["bbox"]
+            fw, fh = fb[2] - fb[0], fb[3] - fb[1]
+            fcx, fcy = 0.5 * (fb[0] + fb[2]), 0.5 * (fb[1] + fb[3])
+            # Reject top 'TESTED' conduit end-plate when U-bolt Allen Key pouch is strapped directly above the Flow Detector!
+            is_ubolt_conduit_side = any(
+                0.5 * (p["bbox"][1] + p["bbox"][3]) < fcy
+                and abs(0.5 * (p["bbox"][0] + p["bbox"][2]) - fcx) < 0.42 * max(fw, p["bbox"][2] - p["bbox"][0])
+                and p["bbox"][3] >= fb[1] - 0.35 * fh
+                for p in pouches_now
+            )
+            if is_ubolt_conduit_side:
+                continue
+            claimed_fd_ids.add(matched_idx)
             valid_plates.append(pl)
+            # Ensure Flow Detector bounding box cleanly encompasses its attached Front Plate in tilted/macro views!
+            new_fb = [min(fb[0], pb[0]), min(fb[1], pb[1]), max(fb[2], pb[2]), max(fb[3], pb[3])]
+            if tuple(fb) in fd_meta and tuple(new_fb) not in fd_meta:
+                fd_meta[tuple(new_fb)] = fd_meta[tuple(fb)]
+            matched_fd["bbox"] = new_fb
+        elif pl["confidence"] >= 0.78 and pa >= 0.04 * w_img * h_img:
+            # Extreme macro close-up of Front Plate where crimson housing borders the edges of the frame:
+            ox1, oy1 = max(0, pb[0] - int(0.35 * pw_p)), max(0, pb[1] - int(0.55 * ph_p))
+            ox2, oy2 = min(w_img, pb[2] + int(0.35 * pw_p)), min(h_img, pb[3] + int(0.45 * ph_p))
+            sub_m = compute_industrial_red_mask(img_bgr[oy1:oy2, ox1:ox2], mode="packed_shadow") > 0
+            if float(sub_m.mean()) >= 0.14:
+                ys_m, xs_m = np.where(sub_m)
+                ux1, uy1 = min(pb[0], ox1 + int(xs_m.min())), min(pb[1], oy1 + int(ys_m.min()))
+                ux2, uy2 = max(pb[2], ox1 + int(xs_m.max())), max(pb[3], oy1 + int(ys_m.max()))
+                synth_fd = {
+                    "class_id": 0,
+                    "class_name": "Fire Sprinkler Flow Detector (With Plate)",
+                    "short_label": "Flow Detector (With Plate)",
+                    "confidence": pl["confidence"],
+                    "bbox": [ux1, uy1, ux2, uy2],
+                    "plate_status": "with_plate",
+                }
+                fds.append(synth_fd)
+                kept_dets.append(synth_fd)
+                valid_plates.append(pl)
 
     final_out = [d for d in kept_dets if d["class_id"] != 5] + valid_plates
     for f in fds:
         fb = f["bbox"]
         has_plate = any(
-            fb[0] - 12 <= 0.5 * (pl["bbox"][0] + pl["bbox"][2]) <= fb[2] + 12
-            and fb[1] <= 0.5 * (pl["bbox"][1] + pl["bbox"][3]) <= fb[3] + 12
+            compute_intersection_area(pl["bbox"], fb) / float(max(1, (pl["bbox"][2] - pl["bbox"][0]) * (pl["bbox"][3] - pl["bbox"][1]))) >= 0.35
+            or (fb[0] - 20 <= 0.5 * (pl["bbox"][0] + pl["bbox"][2]) <= fb[2] + 20 and fb[1] - 20 <= 0.5 * (pl["bbox"][1] + pl["bbox"][3]) <= fb[3] + 20)
             for pl in valid_plates
         )
         rt, rtop, rbot, asp = fd_meta.get(tuple(fb), (0.5, 0.5, 0.5, 1.0))
@@ -1459,7 +1659,7 @@ def detect_objects_in_image(
             f["plate_status"] = "with_plate"
             f["short_label"] = "Flow Detector (With Plate)"
             f["class_name"] = "Fire Sprinkler Flow Detector (With Plate)"
-        elif rt >= 0.58 and rtop >= 0.55 and rbot >= 0.62 and (0.48 <= asp <= 0.96):
+        elif rt >= 0.52 and rtop >= 0.48 and rbot >= 0.54 and (0.44 <= asp <= 1.06):
             # Full front crimson housing visible with bare red lower half -> Front Plate is MISSING!
             f["plate_status"] = "no_plate"
             f["short_label"] = "Flow Detector (No Plate)"

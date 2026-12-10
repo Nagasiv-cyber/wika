@@ -215,16 +215,18 @@ def main():
                         patch = cv2.GaussianBlur(patch, (5, 5), 1.2)
                     if rng.random() < 0.25:
                         patch = add_plastic_glare_overlay(patch, rng)
-                elif cid == 5:  # Silver Front Plate ('WIKA FSFD 4')
-                    if rng.random() < 0.35:
-                        ang = float(rng.uniform(-14.0, 14.0))
+                elif cid == 5:  # Silver Front Plate ('WIKA FSFD 4') — multi-angle, 45-deg tilt, 3D foreshortened & bright webcam glare!
+                    if rng.random() < 0.65:
+                        ang = float(rng.uniform(-46.0, 46.0))
                         ph_c, pw_c = patch.shape[:2]
                         M_p = cv2.getRotationMatrix2D((pw_c / 2, ph_c / 2), ang, 1.0)
                         patch = cv2.warpAffine(patch, M_p, (pw_c, ph_c), borderMode=cv2.BORDER_REPLICATE)
-                    if rng.random() < 0.35 and min(patch.shape[:2]) > 120:
-                        patch = cv2.resize(patch, (int(rng.integers(110, 180)), int(rng.integers(55, 95))), interpolation=cv2.INTER_AREA)
-                    if rng.random() < 0.30:
+                    if rng.random() < 0.35 and min(patch.shape[:2]) > 100:
+                        patch = cv2.resize(patch, (int(rng.integers(90, 200)), int(rng.integers(55, 145))), interpolation=cv2.INTER_AREA)
+                    if rng.random() < 0.35:
                         patch = add_plastic_glare_overlay(patch, rng)
+                    if rng.random() < 0.28:
+                        patch = overexpose_augment(patch, rng)
                 else:
                     if rng.random() < 0.5:
                         patch = cv2.flip(patch, 1)
@@ -236,13 +238,13 @@ def main():
                 X_list.append(extract_roi_features(aug_patch))
                 y_list.append(cid)
 
-        # Extra boost for real hazy laptop-webcam packed-bag capture (audit_12)
-        if fn.startswith("audit_12"):
+        # Extra boost for real hazy laptop-webcam captures (audit_12 packed bag + audit_13 webcam front plate)
+        if fn.startswith(("audit_12", "audit_13")):
             for obj in objs:
                 cid = obj["class_id"]
                 gx1, gy1, gx2, gy2 = obj["bbox"]
                 gw, gh = gx2 - gx1, gy2 - gy1
-                for _ in range(70):
+                for _ in range(75):
                     jb = clip_box([
                         gx1 + int(rng.uniform(-0.08, 0.08) * gw),
                         gy1 + int(rng.uniform(-0.08, 0.08) * gh),
@@ -266,11 +268,19 @@ def main():
                     y_list.append(6)
             else:
                 best_iou, best_cid = max((compute_iou(pbox, o["bbox"]), o["class_id"]) for o in objs)
-                if best_iou >= 0.66:
+                p_area = max(1, (pbox[2] - pbox[0]) * (pbox[3] - pbox[1]))
+                max_cont = max(
+                    (
+                        max(0, min(pbox[2], o["bbox"][2]) - max(pbox[0], o["bbox"][0]))
+                        * max(0, min(pbox[3], o["bbox"][3]) - max(pbox[1], o["bbox"][1]))
+                    )
+                    / float(max(1, min(p_area, (o["bbox"][2] - o["bbox"][0]) * (o["bbox"][3] - o["bbox"][1]))))
+                    for o in objs
+                )
+                if best_iou >= 0.64:
                     X_list.append(extract_roi_features(roi))
                     y_list.append(best_cid)
-                elif best_iou < 0.18:
-                    # Ensure sub-crops of Flow Detector don't accidentally train Front Plate as Background if they overlap Front Plate!
+                elif best_iou < 0.14 and max_cont < 0.28:
                     X_list.append(extract_roi_features(roi))
                     y_list.append(6)
 
@@ -293,7 +303,19 @@ def main():
         a9[170:275, 642:775],    # inner white sticker card of audit_09 upside-down empty cover!
         p4[10:315, 245:565],     # white circular plastic paddle (NOT Manual or Only Cover!)
         p4[340:595, 555:665],    # silver threaded U-bolt leg & nut inside bag (NOT Allen Key!)
+        p7[560:740, 145:545],    # top gray 'TESTED' conduit end-plate (NEVER Front Plate!)
+        p9[550:735, 245:535],    # top gray 'TESTED' conduit end-plate (NEVER Front Plate!)
     ]
+    if "plate_var_13.jpg" in packed_imgs:
+        pv13 = packed_imgs["plate_var_13.jpg"]
+        targeted_negs.extend([
+            pv13[465:545, 640:745],  # yellow '1080' laptop bezel sticker (NEVER Allen Key With Cover!)
+            pv13[0:270, 35:210],     # wall-mounted spreadsheet sheet (NEVER WIKA Manual!)
+            pv13[310:450, 0:185],    # background desk brochure (NEVER WIKA Manual!)
+        ])
+    if "plate_var_04.jpg" in packed_imgs:
+        pv04 = packed_imgs["plate_var_04.jpg"]
+        targeted_negs.append(pv04[0:220, 65:260])  # background wall sheet (NEVER WIKA Manual!)
     if "vid_06_front_assembly_with_cover.jpg" in audit_imgs:
         v6 = audit_imgs["vid_06_front_assembly_with_cover.jpg"]
         targeted_negs.extend([

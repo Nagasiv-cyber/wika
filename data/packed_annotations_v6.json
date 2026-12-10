@@ -258,5 +258,61 @@
         455
       ]
     }
+  ],
+  "plate_var_01.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 520, 760]},
+    {"class_id": 5, "label": "front_plate", "bbox": [0, 248, 495, 730]}
+  ],
+  "plate_var_02.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [145, 0, 682, 595]},
+    {"class_id": 5, "label": "front_plate", "bbox": [212, 226, 672, 515]}
+  ],
+  "plate_var_03.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [110, 45, 558, 588]},
+    {"class_id": 5, "label": "front_plate", "bbox": [222, 295, 535, 535]}
+  ],
+  "plate_var_04.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [168, 185, 504, 604]},
+    {"class_id": 5, "label": "front_plate", "bbox": [282, 405, 495, 565]}
+  ],
+  "plate_var_05.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 20, 608, 668]},
+    {"class_id": 5, "label": "front_plate", "bbox": [25, 132, 488, 616]}
+  ],
+  "plate_var_06.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [145, 132, 628, 725]},
+    {"class_id": 5, "label": "front_plate", "bbox": [368, 478, 576, 686]}
+  ],
+  "plate_var_07.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [25, 145, 560, 808]},
+    {"class_id": 5, "label": "front_plate", "bbox": [258, 532, 548, 795]}
+  ],
+  "plate_var_08.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [308, 0, 962, 555]},
+    {"class_id": 5, "label": "front_plate", "bbox": [332, 0, 688, 372]}
+  ],
+  "plate_var_09.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [112, 118, 765, 845]},
+    {"class_id": 5, "label": "front_plate", "bbox": [225, 224, 706, 454]}
+  ],
+  "plate_var_10.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 572, 608]},
+    {"class_id": 5, "label": "front_plate", "bbox": [74, 102, 512, 458]}
+  ],
+  "plate_var_11.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 765, 1018]},
+    {"class_id": 5, "label": "front_plate", "bbox": [96, 198, 708, 705]}
+  ],
+  "plate_var_12.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [28, 12, 766, 995]},
+    {"class_id": 5, "label": "front_plate", "bbox": [115, 202, 765, 592]}
+  ],
+  "plate_var_13.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [232, 322, 514, 658]},
+    {"class_id": 5, "label": "front_plate", "bbox": [370, 502, 504, 628]}
+  ],
+  "plate_var_14.jpg": [
+    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 766, 765]},
+    {"class_id": 5, "label": "front_plate", "bbox": [220, 245, 766, 690]}
   ]
 }

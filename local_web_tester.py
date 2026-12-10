@@ -124,11 +124,26 @@ def insert_approved_set_db(set_code, approved_at, source_mode, screenshot_file, 
 
 
 def reset_approved_sets_db():
+    global PREV_WEBCAM_DETS
     with DB_LOCK:
         conn = sqlite3.connect(DB_PATH)
         conn.execute("DELETE FROM approved_sets")
+        conn.execute("DELETE FROM recorded_items")
+        try:
+            conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('approved_sets', 'recorded_items')")
+        except Exception:
+            pass
         conn.commit()
         conn.close()
+    try:
+        for fn in os.listdir(APPROVED_DIR):
+            if fn.lower().endswith((".jpg", ".jpeg", ".png")):
+                os.remove(os.path.join(APPROVED_DIR, fn))
+    except Exception:
+        pass
+    PREV_WEBCAM_DETS = []
+    for k in list(LAST_AUTO_RECORD_BY_CLASS.keys()):
+        LAST_AUTO_RECORD_BY_CLASS[k] = 0.0
 
 
 def insert_recorded_items(detections, source_mode="live_camera", kit_session="SET-001"):
@@ -283,6 +298,7 @@ def load_or_rebuild_cloud_model():
 MODEL_BUNDLE = load_or_rebuild_cloud_model()
 PREV_WEBCAM_DETS = []
 LAST_AUTO_RECORD_BY_CLASS = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}
+LAST_RESET_TS = 0.0
 
 # -------------------------------------------------------------------------
 # QC Set-Approval, Red/Green Light & Auto-Screenshot State Machine
@@ -415,8 +431,8 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
             else:
                 QC_STATE["empty_streak"] = 0
 
-        # Expire Step-1 lock if idle for > 45 seconds without finishing Step-2
-        if QC_STATE["three_parts_locked"] and (now - QC_STATE["ubolt_kit_ts"] > 45.0):
+        # Expire Step-1 lock only if idle for > 300 seconds (5 minutes) without finishing Step-2
+        if QC_STATE["three_parts_locked"] and (now - QC_STATE["ubolt_kit_ts"] > 300.0):
             QC_STATE["three_parts_locked"] = False
             QC_STATE["ubolt_kit_vis"] = None
 
@@ -486,8 +502,10 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
             checks_out = {"flow_detector": True, "front_plate": True, "allen_with_cover": True, "manual": True}
             missing_out = []
         elif all_complete_now:
+            # Once Step 1 (3 parts) is locked, approve IMMEDIATELY on the very first frame where Front Plate is verified!
+            req_approve = 1 if (step1_locked or source_mode != "live_camera") else 2
             QC_STATE["complete_streak"] += 1
-            if QC_STATE["complete_streak"] >= req_streak:
+            if QC_STATE["complete_streak"] >= req_approve:
                 new_idx = approved_so_far + 1
                 active_set_code = f"SET-{new_idx:03d}"
                 ts_human = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -740,7 +758,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div style="display:flex;gap:8px;margin-top:12px">
       <button class="secondary" style="margin:0" onclick="window.location.href='/api/records/csv'">Export CSV</button>
-      <button class="secondary" style="margin:0;background:#7f1d1d" onclick="resetSetCounter()">Reset Count</button>
+      <button class="secondary" style="margin:0;background:#7f1d1d" onclick="resetSetCounter()">Reset All Data (0)</button>
     </div>
   </div>
 
@@ -798,6 +816,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <script>
 let camStream = null, camActive = false;
 let smoothBoxes = {};
+let resetLockUntil = 0;
 const sendCanvas = document.createElement('canvas');
 
 const COLORS = {
@@ -896,10 +915,23 @@ async function armNextSet() {
 }
 
 async function resetSetCounter() {
-  if (!confirm('Reset Approved Sets counter and archive?')) return;
+  if (!confirm('Reset ALL data (Approved Sets, Recorded Items & Screenshots) back to 0?')) return;
+  resetLockUntil = Date.now() + 1600;
+  smoothBoxes = {};
   await fetch('/api/qc/reset_sets', { method: 'POST' });
-  refreshApprovedGallery();
-  armNextSet();
+  await fetch('/api/records/clear', { method: 'POST' });
+  document.getElementById('approvedSetsNum').textContent = '0';
+  document.getElementById('archCount').textContent = '0';
+  document.getElementById('shotsGrid').innerHTML = '<div style="color:#64748b;font-size:0.85rem">All data reset to 0 — show all 3 parts then Front Plate to approve SET-001.</div>';
+  applyQcStatusUI({
+    light: 'RED',
+    step: 1,
+    saw_no_plate: false,
+    approved_count: 0,
+    checks: {flow_detector: false, front_plate: false, allen_with_cover: false, manual: false},
+    status_message: 'ALL DATA RESET TO 0 — STEP 1/2: SHOW FLOW DETECTOR + ALLEN KEY (WITH COVER) + MANUAL FOR SET-001'
+  });
+  await refreshApprovedGallery();
 }
 
 async function initPage() {
@@ -1030,7 +1062,7 @@ async function toggleWebcam() {
             })
           });
           const out = await res.json();
-          if (camActive) {
+          if (camActive && Date.now() >= resetLockUntil) {
             drawFastBoxes(video, out.detections || [], out.inference_ms, out.qc_set);
             applyQcStatusUI(out.qc_set);
             document.getElementById('perfStats').innerText =
@@ -1166,10 +1198,30 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak,
         x1, y1, x2, y2 = d["bbox"]
         d["bbox"] = [int(round(x1 * sx)), int(round(y1 * sy)), int(round(x2 * sx)), int(round(y2 * sy))]
 
+    if time.time() - LAST_RESET_TS < 1.3:
+        return {
+            "inference_ms": dt_ms,
+            "proposals": n_props,
+            "detections": [],
+            "qc_set": {
+                "light": "RED",
+                "step": 1,
+                "saw_no_plate": False,
+                "active_set_code": "SET-001",
+                "approved_count": 0,
+                "checks": {"flow_detector": False, "front_plate": False, "allen_with_cover": False, "manual": False},
+                "missing_parts": ["Flow Detector", "Allen Key (With Cover)", "WIKA Manual"],
+                "status_message": "ALL DATA RESET TO 0 — STEP 1/2: DETECT ALL 3 PARTS FIRST",
+                "newly_approved": False,
+                "approved_set": None,
+            },
+            "recorded_new": 0,
+        }
+
     stable_dets = []
     stable_raw_qc = []
     for d, r_qc in zip(raw_dets, raw_for_qc):
-        if d["confidence"] >= 0.76 or any(
+        if d["class_id"] == 5 or d["confidence"] >= 0.74 or any(
             p["class_id"] == d["class_id"] and compute_iou(p["bbox"], d["bbox"]) >= 0.25
             for p in PREV_WEBCAM_DETS
         ):
@@ -1305,10 +1357,13 @@ class DetectorHandler(BaseHTTPRequestHandler):
             self._send_json({"armed": True, "approved_count": cnt, "next_set_code": f"SET-{cnt + 1:03d}"})
             return
         if self.path == "/api/qc/reset_sets":
+            global LAST_RESET_TS
             with QC_LOCK:
+                LAST_RESET_TS = time.time()
                 reset_approved_sets_db()
+                clear_all_records()
                 reset_current_set_cycle()
-            self._send_json({"reset": True, "approved_count": 0})
+            self._send_json({"reset": True, "approved_count": 0, "records_cleared": True})
             return
         if self.path == "/api/records/clear":
             clear_all_records()
