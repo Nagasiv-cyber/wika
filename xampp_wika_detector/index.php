@@ -68,6 +68,24 @@
   .req-pill.ok {
     background: rgba(34,197,94,0.22); color: #86efac; border-color: rgba(34,197,94,0.45);
   }
+  .req-pill.ask {
+    background: rgba(245,158,11,0.26); color: #fde68a; border-color: #f59e0b; box-shadow: 0 0 14px rgba(245,158,11,0.38);
+  }
+  .req-pill.wait {
+    background: rgba(51,65,85,0.45); color: #94a3b8; border-color: #475569;
+  }
+  .timer-wrap {
+    margin-top: 8px; display: flex; align-items: center; gap: 10px;
+  }
+  .timer-track {
+    flex: 1; height: 9px; background: #090d16; border-radius: 999px; overflow: hidden; border: 1px solid #334155;
+  }
+  .timer-fill {
+    height: 100%; width: 100%; background: linear-gradient(90deg, #22c55e, #38bdf8); transition: width 0.18s linear;
+  }
+  .timer-badge {
+    font-size: 0.79rem; font-weight: 800; color: #38bdf8; min-width: 138px; text-align: right;
+  }
 
   .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
   .kpi { background: #0f172a; border-radius: 10px; padding: 8px 6px; text-align: center; border-bottom: 3px solid var(--green); }
@@ -101,11 +119,12 @@
 <body>
 <div class="topbar">
   <div>
-    <h1>WIKA Full-Set QC Approval, Red/Green Traffic Light &amp; Auto-Screenshot Portal (v7)</h1>
+    <h1>WIKA 4-Stage 30s Employee Image-Segmentation QC Portal (v8)</h1>
     <div style="font-size:0.82rem;color:#94a3b8">
-      Full Set = <b style="color:#4ade80">Flow Detector + Front Plate</b> +
-      <b style="color:#fbbf24">Allen Key (With Cover)</b> +
-      <b style="color:#38bdf8">WIKA Manual</b> &rarr; Auto-Screenshot + <b style="color:#4ade80">GREEN LIGHT</b> + Approved Count +1
+      30s Sequential Flow: <b style="color:#4ade80">1. Flow Detector</b> &rarr;
+      <b style="color:#fbbf24">2. Allen Key (In Cover)</b> &rarr;
+      <b style="color:#38bdf8">3. WIKA Manual</b> &rarr;
+      <b style="color:#2dd4bf">4. Front Plate</b> &rarr; <b style="color:#4ade80">GREEN LIGHT + Segmented Screenshot</b>
     </div>
   </div>
   <div class="pills">
@@ -158,16 +177,20 @@
           <div class="lamp green" id="greenLamp" title="GREEN: Full Set Approved!"></div>
         </div>
         <div>
-          <div id="qcHeadline" style="font-size:1.06rem;font-weight:800;color:#fca5a5">
-            🔴 RED LIGHT — STEP 1/2: DETECT ALL 3 PARTS FIRST (Flow Detector + Allen Key With Cover + Manual)
+          <div id="qcHeadline" style="font-size:1.05rem;font-weight:800;color:#fde047">
+            🟡 GUIDED CHECK — STAGE 1/4: SHOW FLOW DETECTOR TO START 30s SEGMENTATION CHECK
           </div>
           <div class="req-pills">
-            <span class="req-pill" id="pillFD">✗ 1. Flow Detector</span>
-            <span class="req-pill" id="pillAK">✗ 2. Allen Key (With Cover)</span>
-            <span class="req-pill" id="pillMN">✗ 3. WIKA Manual</span>
-            <span class="req-pill" id="pillPL">⋯ Step 2: Front Plate</span>
+            <span class="req-pill ask" id="pillFD">&rarr; 1. Flow Detector</span>
+            <span class="req-pill wait" id="pillAK">&hellip; 2. Allen Key (In Cover)</span>
+            <span class="req-pill wait" id="pillMN">&hellip; 3. WIKA Manual</span>
+            <span class="req-pill wait" id="pillPL">&hellip; 4. Front Plate</span>
           </div>
-          <div id="perfStats" style="font-size:0.79rem;color:#94a3b8;margin-top:5px">Ready.</div>
+          <div class="timer-wrap">
+            <div class="timer-track"><div class="timer-fill" id="timerFill"></div></div>
+            <div class="timer-badge" id="timerBadge">&#9201; 30.0s Max Window</div>
+          </div>
+          <div id="perfStats" style="font-size:0.79rem;color:#94a3b8;margin-top:5px">Ready (Polygon Mask Segmentation Active).</div>
         </div>
         <div class="set-counter-box">
           <div class="big" id="approvedSetsNum">0</div>
@@ -214,8 +237,29 @@ let camStream = null, camActive = false, lastSqlLogTs = 0, resetLockUntil = 0;
 const sendCanvas = document.createElement('canvas');
 
 const STROKE_COLS = {0: '#22c55e', 1: '#f59e0b', 2: '#f43f5e', 3: '#a855f7', 4: '#38bdf8', 5: '#14b8a6'};
+const FILL_COLS   = {
+  0: 'rgba(34, 197, 94, 0.34)',
+  1: 'rgba(245, 158, 11, 0.34)',
+  2: 'rgba(244, 63, 94, 0.36)',
+  3: 'rgba(168, 85, 247, 0.36)',
+  4: 'rgba(56, 189, 248, 0.34)',
+  5: 'rgba(20, 184, 166, 0.40)'
+};
 const BG_COLS     = {0: '#15803d', 1: '#b45309', 2: '#be123c', 3: '#7e22ce', 4: '#0369a1', 5: '#0f766e'};
 const TEXT_COLS   = {0: '#4ade80', 1: '#fbbf24', 2: '#fb7185', 3: '#c084fc', 4: '#38bdf8', 5: '#2dd4bf'};
+let prevStageSeen = 1;
+
+function playStageTick(freq) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.value = freq || 660;
+    osc.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.09, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.10);
+    osc.start(); osc.stop(ctx.currentTime + 0.11);
+  } catch (e) {}
+}
 
 function playApprovalChime() {
   try {
@@ -232,45 +276,72 @@ function playApprovalChime() {
   } catch (e) {}
 }
 
-function setPill(id, ok, label, askNow) {
+function setPill(id, stageIdx, curStep, isDone, label, isDefect) {
   const el = document.getElementById(id);
-  if (ok) {
+  if (isDone) {
     el.className = 'req-pill ok';
     el.textContent = '✓ ' + label;
-  } else if (askNow) {
-    el.className = 'req-pill';
-    el.style.background = 'rgba(245,158,11,0.24)';
-    el.style.color = '#fde68a';
-    el.style.borderColor = '#f59e0b';
-    el.textContent = '➜ SHOW ' + label.toUpperCase() + ' NOW!';
-    return;
+  } else if (curStep === stageIdx) {
+    if (isDefect) {
+      el.className = 'req-pill';
+      el.textContent = '✗ ' + label + ' (FIX!)';
+    } else {
+      el.className = 'req-pill ask';
+      el.textContent = '➜ SHOW ' + label.toUpperCase();
+    }
   } else {
-    el.className = 'req-pill';
-    el.textContent = '✗ ' + label;
+    el.className = 'req-pill wait';
+    el.textContent = '⋯ ' + label;
   }
-  el.style.background = '';
-  el.style.color = '';
-  el.style.borderColor = '';
 }
 
 async function applyQcStatusUI(qc, sourceMode) {
   if (!qc) return;
   const isGreen = (qc.light === 'GREEN');
-  const isStep2Prompt = (!isGreen && qc.step === 2 && !qc.saw_no_plate);
+  const curStep = qc.step || 1;
+  const isDefect = !!qc.defect_alert;
+
+  if (!isGreen && curStep > prevStageSeen && curStep <= 4) {
+    playStageTick(520 + curStep * 90);
+  }
+  prevStageSeen = curStep;
+
   document.getElementById('qcBeacon').className = isGreen ? 'qc-beacon green' : 'qc-beacon';
   document.getElementById('viewerBox').className = isGreen ? 'viewer green' : 'viewer';
   document.getElementById('redLamp').className = isGreen ? 'lamp red' : 'lamp red on';
   document.getElementById('greenLamp').className = isGreen ? 'lamp green on' : 'lamp green';
 
   const hl = document.getElementById('qcHeadline');
-  hl.textContent = (isGreen ? '🟢 GREEN LIGHT — ' : '🔴 RED LIGHT — ') + qc.status_message;
-  hl.style.color = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
+  hl.textContent = (isGreen ? '🟢 GREEN LIGHT — ' : (isDefect ? '🔴 DEFECT / ALERT — ' : '🟡 GUIDED CHECK — ')) + qc.status_message;
+  hl.style.color = isGreen ? '#4ade80' : (isDefect ? '#fca5a5' : '#fde047');
 
   document.getElementById('approvedSetsNum').textContent = qc.approved_count;
-  setPill('pillFD', qc.checks.flow_detector, '1. Flow Detector', false);
-  setPill('pillAK', qc.checks.allen_with_cover, '2. Allen Key (With Cover)', false);
-  setPill('pillMN', qc.checks.manual, '3. WIKA Manual', false);
-  setPill('pillPL', qc.checks.front_plate, 'Front Plate', isStep2Prompt);
+  setPill('pillFD', 1, curStep, qc.checks.flow_detector, '1. Flow Detector', isDefect);
+  setPill('pillAK', 2, curStep, qc.checks.allen_with_cover, '2. Allen Key (In Cover)', isDefect);
+  setPill('pillMN', 3, curStep, qc.checks.manual, '3. WIKA Manual', isDefect);
+  setPill('pillPL', 4, curStep, qc.checks.front_plate, '4. Front Plate', isDefect);
+
+  const tf = document.getElementById('timerFill');
+  const tb = document.getElementById('timerBadge');
+  const maxS = qc.max_sec || 30.0;
+  if (isGreen) {
+    tf.style.width = '100%';
+    tf.style.background = '#22c55e';
+    tb.style.color = '#4ade80';
+    tb.textContent = `✓ Done in ${(qc.elapsed_sec || 0).toFixed(1)}s / 30s`;
+  } else if (qc.timer_active) {
+    const rem = Math.max(0, qc.remaining_sec !== undefined ? qc.remaining_sec : 30.0);
+    const pct = Math.max(0, Math.min(100, (rem / maxS) * 100));
+    tf.style.width = pct + '%';
+    tf.style.background = rem <= 6 ? '#ef4444' : (rem <= 12 ? '#f59e0b' : 'linear-gradient(90deg, #22c55e, #38bdf8)');
+    tb.style.color = rem <= 6 ? '#f87171' : '#fde047';
+    tb.textContent = `⏱ ${rem.toFixed(1)}s / 30.0s left`;
+  } else {
+    tf.style.width = '100%';
+    tf.style.background = 'linear-gradient(90deg, #22c55e, #38bdf8)';
+    tb.style.color = '#38bdf8';
+    tb.textContent = '⏱ 30.0s Max Window';
+  }
 
   if (qc.newly_approved && qc.approved_set) {
     playApprovalChime();
@@ -296,11 +367,16 @@ async function armNextSet() {
   try {
     const r = await fetch(ML_API + '/api/qc/next_set', { method: 'POST' });
     const d = await r.json();
+    prevStageSeen = 1;
     applyQcStatusUI({
       light: 'RED',
+      step: 1,
+      timer_active: false,
+      remaining_sec: 30.0,
+      max_sec: 30.0,
       approved_count: d.approved_count,
       checks: {flow_detector: false, front_plate: false, allen_with_cover: false, manual: false},
-      status_message: `Armed for ${d.next_set_code} — place Flow Detector (With Plate), Allen Key (With Cover) & Manual`
+      status_message: `STAGE 1/4 — SHOW FLOW DETECTOR TO START 30s CHECK (${d.next_set_code})`
     });
   } catch (e) {}
 }
@@ -352,7 +428,7 @@ async function checkStatusAndLoadLogs() {
     const r = await fetch(ML_API + '/api/approved_sets');
     mlSets = await r.json();
     const p = document.getElementById('mlPill');
-    p.textContent = 'Python ML (:8098): Online (v7 QC Set Engine)';
+    p.textContent = 'Python ML (:8098): Online (v8 Segmentation 30s Flow)';
     p.className = 'pill ok';
   } catch (e) {
     const p = document.getElementById('mlPill');
@@ -437,32 +513,70 @@ function drawOverlay(videoEl, detections, ms, qc) {
   ctx.clearRect(0, 0, vw, vh);
 
   const isGreen = qc && qc.light === 'GREEN';
-  const isStep2Prompt = (!isGreen && qc && qc.step === 2 && !qc.saw_no_plate);
-  ctx.fillStyle = isGreen ? 'rgba(20,83,45,0.90)' : (isStep2Prompt ? 'rgba(146,64,14,0.92)' : 'rgba(127,29,29,0.88)');
-  ctx.fillRect(10, 10, Math.min(vw - 20, 620), 36);
-  ctx.fillStyle = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
+  const isDefect = qc && qc.defect_alert;
+  ctx.fillStyle = isGreen ? 'rgba(20,83,45,0.90)' : (isDefect ? 'rgba(127,29,29,0.92)' : 'rgba(30,41,59,0.90)');
+  ctx.fillRect(10, 10, Math.min(vw - 20, 680), 38);
+  ctx.fillStyle = isGreen ? '#4ade80' : (isDefect ? '#fca5a5' : '#fde047');
   ctx.font = 'bold 14px Segoe UI, sans-serif';
-  const hud = isGreen
-    ? `GREEN — ${qc.active_set_code} APPROVED & SCREENSHOT SAVED! (Approved Sets: ${qc.approved_count})`
-    : (isStep2Prompt
-        ? `✓ 3/3 PARTS DETECTED — STEP 2/2: NOW TURN & SHOW FRONT PLATE!`
-        : `RED (STEP ${qc && qc.step ? qc.step : 1}/2) — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Show 3 Parts'}`);
-  ctx.fillText(hud, 18, 33);
+  const hud = qc && qc.status_message ? qc.status_message : 'STAGE 1/4 — SHOW FLOW DETECTOR';
+  ctx.fillText(hud, 18, 34);
 
-  detections.forEach(d => {
-    const [x1, y1, x2, y2] = d.bbox;
+  // Render true pixel-accurate polygon segmentation masks (NO rectangular bounding boxes!)
+  const ordered = [...detections].sort((a, b) => (a.class_id === 5 ? 1 : 0) - (b.class_id === 5 ? 1 : 0));
+  ordered.forEach(d => {
     const isNoPlate = (d.class_id === 0 && d.plate_status === 'no_plate');
-    ctx.strokeStyle = isNoPlate ? '#ef4444' : (STROKE_COLS[d.class_id] || '#22c55e');
-    ctx.lineWidth = 4;
-    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    const lbl = `${d.short_label}: ${(d.confidence*100).toFixed(1)}%`;
-    ctx.font = 'bold 14px Segoe UI, sans-serif';
+    const strokeCol = isNoPlate ? '#ef4444' : (STROKE_COLS[d.class_id] || '#22c55e');
+    const fillCol   = isNoPlate ? 'rgba(239, 68, 68, 0.36)' : (FILL_COLS[d.class_id] || 'rgba(34, 197, 94, 0.34)');
+    const bgCol     = isNoPlate ? '#991b1b' : (BG_COLS[d.class_id] || '#15803d');
+
+    const poly = (d.polygon && d.polygon.length >= 3)
+      ? d.polygon
+      : [[d.bbox[0], d.bbox[1]], [d.bbox[2], d.bbox[1]], [d.bbox[2], d.bbox[3]], [d.bbox[0], d.bbox[3]]];
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(poly[0][0], poly[0][1]);
+    for (let i = 1; i < poly.length; i++) {
+      ctx.lineTo(poly[i][0], poly[i][1]);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillCol;
+    ctx.fill();
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = strokeCol;
+    ctx.shadowColor = strokeCol;
+    ctx.shadowBlur = 10;
+    ctx.stroke();
+    ctx.restore();
+
+    const step = Math.max(1, Math.floor(poly.length / 8));
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < poly.length; i += step) {
+      ctx.beginPath();
+      ctx.arc(poly[i][0], poly[i][1], 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const cx = d.centroid ? d.centroid[0] : 0.5 * (d.bbox[0] + d.bbox[2]);
+    let minY = poly[0][1], maxY = poly[0][1];
+    poly.forEach(pt => { if (pt[1] < minY) minY = pt[1]; if (pt[1] > maxY) maxY = pt[1]; });
+
+    const areaTxt = d.mask_area_pct ? ` • ${d.mask_area_pct}%` : '';
+    const lbl = `${d.short_label} ${(d.confidence*100).toFixed(1)}%${areaTxt}`;
+    ctx.font = 'bold 13px Segoe UI, sans-serif';
     const tw = ctx.measureText(lbl).width;
-    const ty = (d.class_id === 5) ? Math.min(vh - 26, y2 + 4) : Math.max(0, y1 - 27);
-    ctx.fillStyle = isNoPlate ? '#991b1b' : (BG_COLS[d.class_id] || '#15803d');
-    ctx.fillRect(x1, ty, tw + 16, 25);
+    const lx = Math.max(6, Math.min(vw - tw - 18, cx - tw / 2));
+    const ly = (d.class_id === 5) ? Math.min(vh - 26, maxY + 6) : Math.max(6, minY - 28);
+    ctx.fillStyle = bgCol;
+    ctx.fillRect(lx, ly, tw + 14, 24);
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(lx, ly, tw + 14, 24);
     ctx.fillStyle = '#fff';
-    ctx.fillText(lbl, x1 + 8, ty + 17);
+    ctx.fillText(lbl, lx + 7, ly + 16);
   });
 }
 
