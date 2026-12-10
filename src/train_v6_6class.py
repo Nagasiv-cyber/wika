@@ -97,6 +97,25 @@ def rotate_90_random(patch, rng):
     return patch
 
 
+def webcam_haze_augment(patch, rng):
+    """Simulates low-contrast laptop webcam shooting through a frosted plastic shipping bag (cool AWB + milky veil)."""
+    out = patch.copy()
+    hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
+    hsv[:, :, 1] *= float(rng.uniform(0.36, 0.68))
+    out = cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
+    veil_alpha = float(rng.uniform(0.16, 0.32))
+    veil_col = np.array([rng.uniform(148, 168), rng.uniform(145, 162), rng.uniform(138, 155)], dtype=np.float32)
+    out = out * (1.0 - veil_alpha) + veil_col[None, None, :] * veil_alpha
+    # Cool laptop webcam auto-white-balance shift
+    out[:, :, 0] += float(rng.uniform(4.0, 14.0))
+    out[:, :, 2] -= float(rng.uniform(2.0, 10.0))
+    out_u8 = np.clip(out, 0, 255).astype(np.uint8)
+    if rng.random() < 0.75:
+        k = 3 if rng.random() < 0.5 else 5
+        out_u8 = cv2.GaussianBlur(out_u8, (k, k), 1.0)
+    return out_u8
+
+
 def main():
     rng = np.random.default_rng(2026)
 
@@ -150,7 +169,7 @@ def main():
         all_scenes.append((fn, im_p, packed_ann[fn]))
 
     X_list, y_list = [], []
-    aug_counts = {0: 24, 1: 36, 2: 50, 3: 140, 4: 48, 5: 135}
+    aug_counts = {0: 34, 1: 44, 2: 50, 3: 140, 4: 58, 5: 145}
 
     for fn, img, objs in all_scenes:
         h, w = img.shape[:2]
@@ -210,8 +229,31 @@ def main():
                     if rng.random() < 0.5:
                         patch = cv2.flip(patch, 1)
 
-                X_list.append(extract_roi_features(photometric_augment(patch, rng)))
+                aug_patch = photometric_augment(patch, rng)
+                if cid in (0, 1, 3, 4, 5) and (fn.startswith("audit_12") or rng.random() < 0.36):
+                    if not fn.startswith("audit_12"):
+                        aug_patch = webcam_haze_augment(aug_patch, rng)
+                X_list.append(extract_roi_features(aug_patch))
                 y_list.append(cid)
+
+        # Extra boost for real hazy laptop-webcam packed-bag capture (audit_12)
+        if fn.startswith("audit_12"):
+            for obj in objs:
+                cid = obj["class_id"]
+                gx1, gy1, gx2, gy2 = obj["bbox"]
+                gw, gh = gx2 - gx1, gy2 - gy1
+                for _ in range(70):
+                    jb = clip_box([
+                        gx1 + int(rng.uniform(-0.08, 0.08) * gw),
+                        gy1 + int(rng.uniform(-0.08, 0.08) * gh),
+                        gx2 + int(rng.uniform(-0.08, 0.08) * gw),
+                        gy2 + int(rng.uniform(-0.08, 0.08) * gh),
+                    ], w, h)
+                    p_sub = img[jb[1]:jb[3], jb[0]:jb[2]].copy()
+                    if rng.random() < 0.5:
+                        p_sub = cv2.flip(p_sub, 1)
+                    X_list.append(extract_roi_features(photometric_augment(p_sub, rng)))
+                    y_list.append(cid)
 
         props = propose_regions(img, include_grid=True, max_scan_dim=544)
         for pbox in props:

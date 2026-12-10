@@ -290,9 +290,11 @@ LAST_AUTO_RECORD_BY_CLASS = {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}
 QC_STATE = {
     "current_set_approved": False,
     "last_approved_info": None,
+    "step1_streak": 0,
     "complete_streak": 0,
     "empty_streak": 0,
-    # 2-Side Packed Bag Flip Memory (cleared after every set approval, next-set click, or No-Plate detection!)
+    # 2-Step Guided QC Memory (Step 1: 3 Parts Locked -> Step 2: Front Plate Verification -> Green + Screenshot!)
+    "three_parts_locked": False,
     "plate_side_ts": 0.0,
     "plate_side_vis": None,
     "ubolt_kit_ts": 0.0,
@@ -303,8 +305,10 @@ QC_STATE = {
 def reset_current_set_cycle():
     QC_STATE["current_set_approved"] = False
     QC_STATE["last_approved_info"] = None
+    QC_STATE["step1_streak"] = 0
     QC_STATE["complete_streak"] = 0
     QC_STATE["empty_streak"] = 0
+    QC_STATE["three_parts_locked"] = False
     QC_STATE["plate_side_ts"] = 0.0
     QC_STATE["plate_side_vis"] = None
     QC_STATE["ubolt_kit_ts"] = 0.0
@@ -376,12 +380,11 @@ def stamp_approved_set_screenshot(vis_primary, set_code, ts_str, vis_secondary=N
 
 def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode="live_camera"):
     """
-    Evaluates whether the current inspection view satisfies ALL requirements of a Full Set:
-      - Flow Detector WITH Front Plate
-      - Allen Key (With Cover)
-      - WIKA Manual
-    Returns RED LIGHT + exact missing/defect flags if ANY part is missing, or GREEN LIGHT +
-    auto-saved screenshot + incremented Approved Set Counter when complete!
+    2-Step Guided Full-Set QC Engine:
+      - STEP 1: Detect all 3 main parts first (Flow Detector + Allen Key With Cover + WIKA Manual).
+      - STEP 2: Once the 3 parts are locked in, prompt operator to show the Flow Detector Front Plate.
+      - STEP 3: When Front Plate is verified (or if all 3 parts + Front Plate are visible together),
+                turn GREEN LIGHT, auto-save stamped QC screenshot, and increment Approved Sets (+1)!
     """
     with QC_LOCK:
         now = time.time()
@@ -395,7 +398,6 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
         has_fd_now = 0 in cids
         has_plate_now = (5 in cids) or any(d.get("plate_status") == "with_plate" for d in fds)
         saw_no_plate_now = any(d.get("plate_status") == "no_plate" for d in fds)
-        has_packed_side_fd_now = any(d.get("plate_status") == "side_or_packed" for d in fds)
 
         has_allen_cov_now = 1 in cids
         saw_bare_allen_now = 2 in cids
@@ -413,7 +415,12 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
             else:
                 QC_STATE["empty_streak"] = 0
 
-        # If a bare front housing WITHOUT plate is placed under camera, immediately invalidate any plate memory & unapprove!
+        # Expire Step-1 lock if idle for > 45 seconds without finishing Step-2
+        if QC_STATE["three_parts_locked"] and (now - QC_STATE["ubolt_kit_ts"] > 45.0):
+            QC_STATE["three_parts_locked"] = False
+            QC_STATE["ubolt_kit_vis"] = None
+
+        # If a bare front housing WITHOUT plate is seen, clear any plate memory & unapprove if previously green!
         if saw_no_plate_now:
             QC_STATE["plate_side_ts"] = 0.0
             QC_STATE["plate_side_vis"] = None
@@ -422,78 +429,65 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
                 next_num = approved_so_far + 1
                 active_set_code = f"SET-{next_num:03d}"
 
-        # Record 2-side packed-bag views (25s window within current unapproved set)
-        if not QC_STATE["current_set_approved"]:
-            if has_fd_now and has_plate_now and not saw_no_plate_now:
-                QC_STATE["plate_side_ts"] = now
-                QC_STATE["plate_side_vis"] = annotate_frame_v6(img_bgr, raw_img_dets)
-            if has_packed_side_fd_now and has_allen_cov_now and has_manual_now and not saw_no_plate_now:
-                QC_STATE["ubolt_kit_ts"] = now
-                QC_STATE["ubolt_kit_vis"] = annotate_frame_v6(img_bgr, raw_img_dets)
-
-        plate_mem_valid = (now - QC_STATE["plate_side_ts"] <= 25.0) and (QC_STATE["plate_side_vis"] is not None) and not saw_no_plate_now
-        ubolt_mem_valid = (now - QC_STATE["ubolt_kit_ts"] <= 25.0) and (QC_STATE["ubolt_kit_vis"] is not None) and not saw_no_plate_now
-
-        # Determine effective 4 checkpoints:
-        #   - Mode 1 (Single-Frame Flat Table): FD + Front Plate + Allen Key (With Cover) + Manual all visible right now!
-        #   - Mode 2 (2-Side 3D Packed Bag Flip): Packed U-bolt side (FD + Allen With Cover + Manual) + Front-Plate side within 25s!
-        used_two_side_stitch = False
-        chk_fd = has_fd_now
-        chk_plate = has_plate_now
-        chk_allen_cov = has_allen_cov_now
-        chk_manual = has_manual_now
-
-        if not (chk_fd and chk_plate and chk_allen_cov and chk_manual):
-            if has_packed_side_fd_now and has_allen_cov_now and has_manual_now and plate_mem_valid:
-                chk_fd = chk_plate = chk_allen_cov = chk_manual = True
-                used_two_side_stitch = True
-            elif has_fd_now and has_plate_now and not saw_no_plate_now and ubolt_mem_valid and not saw_only_cover_now and not saw_bare_allen_now:
-                chk_fd = chk_plate = chk_allen_cov = chk_manual = True
-                used_two_side_stitch = True
-
-        # Disqualify if an empty Only Cover or bare Allen Key is lying on the table without a valid covered Allen key!
-        missing_parts = []
-        if not chk_fd:
-            missing_parts.append("Flow Detector")
-        if not chk_plate:
-            if saw_no_plate_now:
-                missing_parts.append("Front Plate MISSING on Flow Detector!")
-            elif chk_fd:
-                missing_parts.append("Flow Detector Front Plate (tilt front face to verify)")
-            else:
-                missing_parts.append("Flow Detector Front Plate")
-        if not chk_allen_cov:
-            if saw_only_cover_now:
-                missing_parts.append("Allen Key Inside Cover (Empty Cover Detected!)")
-            elif saw_bare_allen_now:
-                missing_parts.append("Cover Pouch for Allen Key (Bare Allen Key Detected!)")
-            else:
-                missing_parts.append("Allen Key (With Cover)")
-        if not chk_manual:
-            missing_parts.append("WIKA Manual")
-
-        all_complete_now = (len(missing_parts) == 0)
-
-        # If already approved on live camera, check if operator swapped in a defective/incomplete flat-table set without clearing
+        # If already approved on live camera, check if operator placed a defective cover/bare-allen kit
         if QC_STATE["current_set_approved"] and source_mode == "live_camera":
-            if saw_no_plate_now or (saw_only_cover_now and not has_allen_cov_now) or (saw_bare_allen_now and not has_allen_cov_now):
+            if (saw_only_cover_now and not has_allen_cov_now) or (saw_bare_allen_now and not has_allen_cov_now):
                 reset_current_set_cycle()
                 next_num = approved_so_far + 1
                 active_set_code = f"SET-{next_num:03d}"
 
+        # STEP 1 CHECK: Are all 3 main parts (Flow Detector + Allen Key With Cover + WIKA Manual) present right now?
+        three_parts_now = has_fd_now and has_allen_cov_now and has_manual_now
+        req_streak = 2 if source_mode == "live_camera" else 1
+
+        if not QC_STATE["current_set_approved"]:
+            if three_parts_now and not saw_no_plate_now:
+                QC_STATE["step1_streak"] += 1
+                if QC_STATE["step1_streak"] >= req_streak:
+                    QC_STATE["three_parts_locked"] = True
+                    QC_STATE["ubolt_kit_ts"] = now
+                    QC_STATE["ubolt_kit_vis"] = annotate_frame_v6(img_bgr, raw_img_dets)
+            else:
+                QC_STATE["step1_streak"] = 0
+
+            if has_fd_now and has_plate_now and not saw_no_plate_now:
+                QC_STATE["plate_side_ts"] = now
+                QC_STATE["plate_side_vis"] = annotate_frame_v6(img_bgr, raw_img_dets)
+
+        step1_locked = QC_STATE["three_parts_locked"] and (QC_STATE["ubolt_kit_vis"] is not None)
+
+        # Determine effective 4 checkpoints & whether two-side stitch is used:
+        used_two_side_stitch = False
+        if three_parts_now and has_plate_now and not saw_no_plate_now:
+            chk_fd = chk_allen_cov = chk_manual = chk_plate = True
+            used_two_side_stitch = False
+        elif step1_locked and has_fd_now and has_plate_now and not saw_no_plate_now and not saw_only_cover_now and not saw_bare_allen_now:
+            chk_fd = chk_allen_cov = chk_manual = chk_plate = True
+            used_two_side_stitch = True
+        elif step1_locked:
+            chk_fd = True
+            chk_allen_cov = True
+            chk_manual = True
+            chk_plate = False
+        else:
+            chk_fd = has_fd_now
+            chk_allen_cov = has_allen_cov_now
+            chk_manual = has_manual_now
+            chk_plate = has_plate_now and not saw_no_plate_now
+
+        all_complete_now = (chk_fd and chk_allen_cov and chk_manual and chk_plate)
         newly_approved = False
         approved_payload = None
 
         if QC_STATE["current_set_approved"] and source_mode == "live_camera":
             light = "GREEN"
+            step_num = 3
             status_msg = f"✓ {active_set_code} APPROVED & SCREENSHOT SAVED — Remove set or click 'Next Set' for SET-{approved_so_far + 1:03d}"
             checks_out = {"flow_detector": True, "front_plate": True, "allen_with_cover": True, "manual": True}
             missing_out = []
         elif all_complete_now:
-            req_streak = 2 if source_mode == "live_camera" else 1
             QC_STATE["complete_streak"] += 1
             if QC_STATE["complete_streak"] >= req_streak:
-                # APPROVE THIS SET, CAPTURE SCREENSHOT & INCREMENT COUNTER!
                 new_idx = approved_so_far + 1
                 active_set_code = f"SET-{new_idx:03d}"
                 ts_human = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -501,8 +495,8 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
                 fname = f"{active_set_code}_{ts_file}.jpg"
 
                 vis_now = annotate_frame_v6(img_bgr, raw_img_dets)
-                if used_two_side_stitch and QC_STATE["plate_side_vis"] is not None and QC_STATE["ubolt_kit_vis"] is not None:
-                    stamped = stamp_approved_set_screenshot(QC_STATE["plate_side_vis"], active_set_code, ts_human, QC_STATE["ubolt_kit_vis"])
+                if used_two_side_stitch and QC_STATE["ubolt_kit_vis"] is not None:
+                    stamped = stamp_approved_set_screenshot(QC_STATE["ubolt_kit_vis"], active_set_code, ts_human, vis_now)
                 else:
                     stamped = stamp_approved_set_screenshot(vis_now, active_set_code, ts_human)
 
@@ -511,7 +505,7 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
                 _, s_buf = cv2.imencode(".jpg", stamped, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                 s_b64 = base64.b64encode(s_buf.tobytes()).decode("ascii")
 
-                items_str = "Flow Detector (With Plate) + Allen Key (With Cover) + WIKA Manual"
+                items_str = "Step 1 (Flow Detector + Allen Key With Cover + Manual) + Step 2 (Front Plate Verified)"
                 approved_so_far = insert_approved_set_db(active_set_code, ts_human, source_mode, fname, items_str)
 
                 newly_approved = True
@@ -528,37 +522,76 @@ def evaluate_qc_set_status(img_bgr, detections_scaled, raw_img_dets, source_mode
                     QC_STATE["current_set_approved"] = True
                     QC_STATE["last_approved_info"] = approved_payload
                 else:
-                    # Static photo tests immediately arm for next set after saving approval!
                     reset_current_set_cycle()
 
                 light = "GREEN"
-                status_msg = f"✓ {active_set_code} APPROVED! Screenshot captured & Set Count = {approved_so_far}"
+                step_num = 3
+                status_msg = f"✓ {active_set_code} APPROVED! Front Plate Verified, Screenshot Saved & Set Count = {approved_so_far}"
                 checks_out = {"flow_detector": True, "front_plate": True, "allen_with_cover": True, "manual": True}
                 missing_out = []
             else:
                 light = "RED"
-                status_msg = "Verifying steady full set (1/2)..."
+                step_num = 2
+                status_msg = "Verifying Front Plate steady (1/2)..."
                 checks_out = {
                     "flow_detector": chk_fd,
                     "front_plate": chk_plate,
                     "allen_with_cover": chk_allen_cov,
                     "manual": chk_manual,
                 }
-                missing_out = []
-        else:
+                missing_out = ["Hold Front Plate steady..."]
+        elif step1_locked:
+            # STEP 2: All 3 main parts are locked in -> explicitly ask for Front Plate!
             QC_STATE["complete_streak"] = 0
             light = "RED"
-            status_msg = "SET INCOMPLETE — ADD MISSING PART(S): " + " | ".join(missing_parts)
+            step_num = 2
+            if saw_no_plate_now:
+                missing_out = ["Front Plate MISSING on Flow Detector!"]
+                status_msg = "STEP 2/2 — FRONT PLATE IS MISSING ON FLOW DETECTOR! DO NOT PACK!"
+            else:
+                missing_out = ["Turn & Show Front Plate Now"]
+                status_msg = "✓ 3 PARTS DETECTED (Flow Detector + Allen Key + Manual) — STEP 2/2: NOW TURN & SHOW FRONT PLATE!"
+            checks_out = {
+                "flow_detector": True,
+                "front_plate": False,
+                "allen_with_cover": True,
+                "manual": True,
+            }
+        else:
+            # STEP 1: Focus strictly on detecting the 3 main parts first!
+            QC_STATE["complete_streak"] = 0
+            light = "RED"
+            step_num = 1
+            missing_step1 = []
+            if not chk_fd:
+                missing_step1.append("Flow Detector")
+            if not chk_allen_cov:
+                if saw_only_cover_now:
+                    missing_step1.append("Allen Key Inside Cover (Empty Cover Detected!)")
+                elif saw_bare_allen_now:
+                    missing_step1.append("Cover Pouch for Allen Key (Bare Allen Key Detected!)")
+                else:
+                    missing_step1.append("Allen Key (With Cover)")
+            if not chk_manual:
+                missing_step1.append("WIKA Manual")
+            if not missing_step1 and saw_no_plate_now:
+                missing_step1.append("Front Plate MISSING on Flow Detector!")
+                step_num = 2
+                status_msg = "STEP 2/2 — 3 PARTS SEEN, BUT FRONT PLATE IS MISSING ON FLOW DETECTOR!"
+            else:
+                status_msg = "STEP 1/2 — DETECT ALL 3 PARTS FIRST (Missing: " + " | ".join(missing_step1) + ")"
             checks_out = {
                 "flow_detector": chk_fd,
                 "front_plate": chk_plate,
                 "allen_with_cover": chk_allen_cov,
                 "manual": chk_manual,
             }
-            missing_out = missing_parts
+            missing_out = missing_step1
 
         return {
             "light": light,
+            "step": step_num,
+            "saw_no_plate": saw_no_plate_now,
             "active_set_code": active_set_code,
             "approved_count": approved_so_far,
             "checks": checks_out,
@@ -642,6 +675,9 @@ HTML_PAGE = """<!DOCTYPE html>
   .req-pill.ok {
     background: rgba(34,197,94,0.20); color: #86efac; border-color: rgba(34,197,94,0.45);
   }
+  .req-pill.ask {
+    background: rgba(245,158,11,0.24); color: #fde68a; border-color: #f59e0b; box-shadow: 0 0 12px rgba(245,158,11,0.35);
+  }
 
   .viewer {
     display: flex; align-items: center; justify-content: center; min-height: 400px;
@@ -718,13 +754,13 @@ HTML_PAGE = """<!DOCTYPE html>
         </div>
         <div>
           <div id="qcHeadline" style="font-size:1.06rem;font-weight:800;color:#fca5a5">
-            RED LIGHT — WAITING FOR COMPLETE SET (Flow Detector + Plate + Allen in Cover + Manual)
+            RED LIGHT — STEP 1/2: DETECT ALL 3 PARTS FIRST (Flow Detector + Allen Key With Cover + Manual)
           </div>
           <div class="req-pills">
-            <span class="req-pill" id="pillFD">✗ Flow Detector</span>
-            <span class="req-pill" id="pillPL">✗ Front Plate</span>
-            <span class="req-pill" id="pillAK">✗ Allen Key (With Cover)</span>
-            <span class="req-pill" id="pillMN">✗ WIKA Manual</span>
+            <span class="req-pill" id="pillFD">✗ 1. Flow Detector</span>
+            <span class="req-pill" id="pillAK">✗ 2. Allen Key (With Cover)</span>
+            <span class="req-pill" id="pillMN">✗ 3. WIKA Manual</span>
+            <span class="req-pill" id="pillPL">⋯ Step 2: Front Plate</span>
           </div>
           <div id="perfStats" style="font-size:0.78rem;color:#94a3b8;margin-top:5px">Ready.</div>
         </div>
@@ -788,15 +824,24 @@ function playApprovalChime() {
   } catch (e) {}
 }
 
-function setPill(id, ok, label) {
+function setPill(id, ok, label, askNow) {
   const el = document.getElementById(id);
-  el.className = ok ? 'req-pill ok' : 'req-pill';
-  el.textContent = (ok ? '✓ ' : '✗ ') + label;
+  if (ok) {
+    el.className = 'req-pill ok';
+    el.textContent = '✓ ' + label;
+  } else if (askNow) {
+    el.className = 'req-pill ask';
+    el.textContent = '➜ SHOW ' + label.toUpperCase() + ' NOW!';
+  } else {
+    el.className = 'req-pill';
+    el.textContent = '✗ ' + label;
+  }
 }
 
 function applyQcStatusUI(qc) {
   if (!qc) return;
   const isGreen = (qc.light === 'GREEN');
+  const isStep2Prompt = (!isGreen && qc.step === 2 && !qc.saw_no_plate);
   document.getElementById('qcBeacon').className = isGreen ? 'qc-beacon green' : 'qc-beacon';
   document.getElementById('viewerBox').className = isGreen ? 'viewer green' : 'viewer';
   document.getElementById('redLamp').className = isGreen ? 'lamp red' : 'lamp red on';
@@ -804,13 +849,13 @@ function applyQcStatusUI(qc) {
 
   const hl = document.getElementById('qcHeadline');
   hl.textContent = (isGreen ? '🟢 GREEN LIGHT — ' : '🔴 RED LIGHT — ') + qc.status_message;
-  hl.style.color = isGreen ? '#4ade80' : '#fca5a5';
+  hl.style.color = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
 
   document.getElementById('approvedSetsNum').textContent = qc.approved_count;
-  setPill('pillFD', qc.checks.flow_detector, 'Flow Detector');
-  setPill('pillPL', qc.checks.front_plate, 'Front Plate');
-  setPill('pillAK', qc.checks.allen_with_cover, 'Allen Key (With Cover)');
-  setPill('pillMN', qc.checks.manual, 'WIKA Manual');
+  setPill('pillFD', qc.checks.flow_detector, '1. Flow Detector', false);
+  setPill('pillAK', qc.checks.allen_with_cover, '2. Allen Key (With Cover)', false);
+  setPill('pillMN', qc.checks.manual, '3. WIKA Manual', false);
+  setPill('pillPL', qc.checks.front_plate, 'Front Plate', isStep2Prompt);
 
   if (qc.newly_approved) {
     playApprovalChime();
@@ -879,13 +924,16 @@ function drawFastBoxes(videoEl, detections, inferMs, qc) {
   ctx.clearRect(0, 0, vw, vh);
 
   const isGreen = qc && qc.light === 'GREEN';
-  ctx.fillStyle = isGreen ? 'rgba(20, 83, 45, 0.88)' : 'rgba(127, 29, 29, 0.88)';
-  ctx.fillRect(10, 10, Math.min(vw - 20, 560), 36);
-  ctx.fillStyle = isGreen ? '#4ade80' : '#fca5a5';
+  const isStep2Prompt = (!isGreen && qc && qc.step === 2 && !qc.saw_no_plate);
+  ctx.fillStyle = isGreen ? 'rgba(20, 83, 45, 0.90)' : (isStep2Prompt ? 'rgba(146, 64, 14, 0.92)' : 'rgba(127, 29, 29, 0.88)');
+  ctx.fillRect(10, 10, Math.min(vw - 20, 620), 36);
+  ctx.fillStyle = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
   ctx.font = 'bold 14px Segoe UI, sans-serif';
   const hudTxt = isGreen
-    ? `GREEN — ${qc.active_set_code} APPROVED! (Total Sets: ${qc.approved_count})`
-    : `RED — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Verify Full Set'}`;
+    ? `GREEN — ${qc.active_set_code} APPROVED & SCREENSHOT SAVED! (Total Sets: ${qc.approved_count})`
+    : (isStep2Prompt
+        ? `✓ 3/3 PARTS DETECTED — STEP 2/2: NOW TURN & SHOW FRONT PLATE!`
+        : `RED (STEP ${qc && qc.step ? qc.step : 1}/2) — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Show 3 Parts'}`);
   ctx.fillText(hudTxt, 18, 33);
 
   const activeKeys = new Set();

@@ -148,8 +148,15 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
     per_class_kept = []
     for cid in TARGET_CLASS_IDS:
         c_cont = 0.44
-        c_iou = 0.18 if cid in (1, 3) else (0.26 if cid == 0 else iou_thresh)
-        cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
+        c_iou = 0.18 if cid in (1, 3) else (0.22 if cid == 4 else (0.26 if cid == 0 else iou_thresh))
+        if cid in (1, 3):
+            cls_dets = sorted(
+                [d for d in detections if d["class_id"] == cid],
+                key=lambda d: (round(float(d["confidence"]), 2), -((d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]))),
+                reverse=True,
+            )
+        else:
+            cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
         kept = []
         for cand in cls_dets:
             b1 = cand["bbox"]
@@ -246,6 +253,19 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
             & ((A - B_lab) >= 9)
             & (B_lab >= 126)
         )
+    elif mode == "webcam_haze":
+        skin_m = compute_skin_mask(bgr)
+        cond = (
+            ((H <= 11) | (H >= 163))
+            & (S >= 34)
+            & (V >= 32)
+            & ((r - g) >= 14)
+            & ((r - b) >= 8)
+            & (A >= 134)
+            & ((A - B_lab) >= 6)
+            & (B_lab >= 124)
+            & (~skin_m)
+        )
     elif mode == "packed_shadow":
         skin_m = compute_skin_mask(bgr)
         cond = (
@@ -315,12 +335,12 @@ def _propose_red_housings(img_bgr, hsv, lab):
     min_side = max(11, int(min(h, w) * 0.024))
     min_area = min_side * min_side
 
-    for mode in ["standard", "strict", "packed_shadow"]:
+    for mode in ["standard", "strict", "packed_shadow", "webcam_haze"]:
         rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode=mode)
         if np.count_nonzero(rmask) < min_area // 2:
             continue
         k_bridge_h = max(19, int(h * 0.055))
-        ksizes = [(17, 17)] if mode == "packed_shadow" else [(5, 5), (9, k_bridge_h)]
+        ksizes = [(17, 17)] if mode in ("packed_shadow", "webcam_haze") else [(5, 5), (9, k_bridge_h)]
         for ksize in ksizes:
             closed = cv2.morphologyEx(rmask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, ksize))
             opened = cv2.morphologyEx(closed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -331,16 +351,19 @@ def _propose_red_housings(img_bgr, hsv, lab):
                     continue
                 if mode == "packed_shadow" and area < min_area * 2:
                     continue
+                if mode == "webcam_haze" and area < min_area * 6:
+                    continue
                 aspect = bw / float(bh)
-                if 0.35 <= aspect <= 2.3:
+                if 0.35 <= aspect <= 2.4:
                     px, py = int(bw * 0.04), int(bh * 0.04)
-                    if mode == "packed_shadow":
+                    if mode in ("packed_shadow", "webcam_haze"):
                         # Include gray conduit top plate first when viewing packed Flow Detector from top/angle
+                        proposals.append(clip_box([x - px, y - int(bh * 0.65), x + bw + px, y + bh + py], w, h))
                         proposals.append(clip_box([x - px, y - int(bh * 0.18), x + bw + px, y + bh + py], w, h))
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
                     proposals.append(clip_box([x - px, y, x + bw + px, y + int(bh * 1.15)], w, h))
 
-                if mode != "packed_shadow" and bw > 0.62 * w and bh > 0.35 * h:
+                if mode not in ("packed_shadow", "webcam_haze") and bw > 0.62 * w and bh > 0.35 * h:
                     sub_gray = cv2.cvtColor(img_bgr[y:y+bh, x:x+bw], cv2.COLOR_BGR2GRAY)
                     sub_red = rmask[y:y+bh, x:x+bw] > 0
                     col_score = sub_gray.mean(axis=0) + 0.6 * (sub_red.mean(axis=0) * 255.0)
@@ -368,7 +391,9 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
         return []
     S, V = hsv[:, :, 1], hsv[:, :, 2]
     rmask = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="standard") > 0
-    rmask_pack = compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="packed_shadow") > 0
+    rmask_pack = (compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="packed_shadow") > 0) | (
+        compute_industrial_red_mask(img_bgr, hsv=hsv, lab=lab, mode="webcam_haze") > 0
+    )
     plate_props = []
 
     checked_housings = deduplicate_boxes(red_proposals, iou_thresh=0.55, max_keep=8)
@@ -409,6 +434,15 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
                     if red_above >= 0.22 and red_inside <= 0.12:
                         plate_props.append(clip_box([rx1 + px, ry1 + py, rx1 + px + pw, ry1 + py + ph], w, h))
                         found_for_housing = True
+        # Canonical lower-face silver plate check when outer plastic bag glare fragments connected components:
+        cy1, cy2 = int(rh * 0.63), int(rh * 0.90)
+        cx1, cx2 = int(rw * 0.13), int(rw * 0.89)
+        if cy2 > cy1 + 10 and cx2 > cx1 + 18:
+            gm_frac = float((gray_metal[cy1:cy2, cx1:cx2] > 0).mean())
+            ra_frac = float(sub_rp[int(rh * 0.32):cy1, cx1:cx2].mean())
+            ri_frac = float(sub_r[cy1:cy2, cx1:cx2].mean())
+            if gm_frac >= 0.48 and ra_frac >= 0.30 and ri_frac <= 0.18:
+                plate_props.append(clip_box([rx1 + cx1, ry1 + cy1, rx1 + cx2, ry1 + cy2], w, h))
     return plate_props
 
 
@@ -487,9 +521,24 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
         ex = int(ybw * 0.25)
         proposals.append(clip_box([yx - ex, yy - int(ybh * 0.54), yx + ybw + ex, yy + ybh + int(ybh * 0.64)], w, h))
         proposals.append(clip_box([yx - int(ybw * 0.28), yy - int(ybh * 0.35), yx + ybw + int(ybw * 0.28), yy + ybh + int(ybh * 0.96)], w, h))
+        # Tight pouch crop for close-up webcam packed-bag views (excludes lower gray conduit plate):
+        proposals.append(clip_box([yx - int(ybw * 0.24), yy - int(ybh * 1.15), yx + ybw + int(ybw * 0.34), yy + ybh + int(ybh * 0.52)], w, h))
         # Tucked-manual regions behind/above strapped U-bolt CAUTION pouch in packed assemblies:
         proposals.append(clip_box([yx - int(ybw * 0.15), yy - int(ybh * 1.45), yx + ybw + int(ybw * 0.38), yy - int(ybh * 0.08)], w, h))
+        proposals.append(clip_box([yx + int(ybw * 0.48), max(0, yy - int(ybh * 1.25)), min(w, yx + ybw + int(ybw * 0.44)), yy + int(ybh * 0.14)], w, h))
+        proposals.append(clip_box([yx + int(ybw * 0.32), max(0, yy - int(ybh * 1.55)), min(w, yx + ybw + int(ybw * 0.52)), yy + int(ybh * 0.04)], w, h))
         proposals.append(clip_box([yx, yy - int(ybh * 1.10), yx + ybw + int(ybw * 0.55), yy + int(ybh * 0.72)], w, h))
+        # Hazy-webcam packed Flow Detector housing + 'TESTED' conduit top-plate directly below U-bolt CAUTION pouch:
+        fd_y1 = min(h - 16, yy + int(ybh * 1.32))
+        fd_y2 = min(h, yy + int(ybh * 3.75))
+        fd_x1 = max(0, yx - int(ybw * 0.08))
+        fd_x2 = min(w, yx + ybw + int(ybw * 0.32))
+        if (fd_y2 - fd_y1) >= int(36 * sf) and (fd_x2 - fd_x1) >= int(36 * sf):
+            sub_fd = img_bgr[fd_y1:fd_y2, fd_x1:fd_x2]
+            warm_px = (sub_fd[:, :, 2].astype(np.int16) - sub_fd[:, :, 1].astype(np.int16)) >= 9
+            if float(warm_px.mean()) >= 0.10:
+                proposals.append(clip_box([fd_x1, fd_y1, fd_x2, fd_y2], w, h))
+                proposals.append(clip_box([fd_x1, min(h - 14, yy + int(ybh * 1.52)), fd_x2, fd_y2], w, h))
 
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
     ink = (bh_ink > 16) & (S < 80)
@@ -879,6 +928,8 @@ def compute_contour_topology_features(mask_64, v_channel_64):
 
 _K_BAR_H = np.array([[-1, -1, -1, -1, -1], [0, 0, 0, 0, 0], [2, 2, 2, 2, 2], [0, 0, 0, 0, 0], [-1, -1, -1, -1, -1]], dtype=np.float32) / 10.0
 _K_BAR_V = _K_BAR_H.T
+_K_BAR_D1 = np.array([[-1, -1, 0, 0, 0], [1, 2, 1, -1, -1], [0, 1, 2, 1, 0], [-1, -1, 1, 2, 1], [0, 0, 0, -1, -1]], dtype=np.float32) / 10.0
+_K_BAR_D2 = _K_BAR_D1[:, ::-1].copy()
 
 
 def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
@@ -945,7 +996,11 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
 
     sticker_dil = cv2.dilate(np.maximum(ymask, w_closed), np.ones((7, 7), np.uint8))
 
-    rh = np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_H))
+    rh = np.maximum.reduce([
+        np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_H)),
+        np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_D1)),
+        np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_D2)),
+    ])
     rv = np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_V))
     bh_m = cv2.morphologyEx(g_u8, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
     th_m = cv2.morphologyEx(g_u8, cv2.MORPH_TOPHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
@@ -1238,17 +1293,26 @@ def detect_objects_in_image(
             (box[0] <= int(0.03 * w_img) or box[2] >= int(0.95 * w_img)) and aspect < 0.32 and h_box > 0.30 * h_img
         )
 
-        # Class 0: Fire Sprinkler Flow Detector — requires true industrial crimson & non-skin, non-purple surface!
+        # Class 0: Fire Sprinkler Flow Detector — supports crisp & hazy-webcam packed housings while rejecting skin & purple walls!
         if cid == 0 and conf >= conf_thresh_fd:
             roi_48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
             hsv_48 = cv2.cvtColor(roi_48, cv2.COLOR_BGR2HSV)
-            purple_frac = float(((hsv_48[:, :, 0] >= 132) & (hsv_48[:, :, 0] <= 166) & (hsv_48[:, :, 1] >= 35)).mean())
+            lab_48 = cv2.cvtColor(roi_48, cv2.COLOR_BGR2LAB)
+            purple_frac = float(
+                ((hsv_48[:, :, 0] >= 130) & (hsv_48[:, :, 0] <= 162) & (hsv_48[:, :, 1] >= 35) & (lab_48[:, :, 2] <= 123)).mean()
+            )
+            hazy_red_frac = float(
+                (compute_industrial_red_mask(roi_48, hsv=hsv_48, lab=lab_48, mode="webcam_haze") > 0).mean()
+            )
+            has_valid_red = (
+                ((red_total >= 0.14 or red_strict_total >= 0.05) and red_strict_total >= 0.045)
+                or (hazy_red_frac >= 0.14 and conf >= max(conf_thresh_fd, 0.84) and skin_total <= 0.10)
+            )
             if (
-                (red_total >= 0.14 or red_strict_total >= 0.05)
-                and red_strict_total >= 0.045
+                has_valid_red
                 and (skin_total <= 0.16 or red_strict_total >= 0.085)
                 and purple_frac <= 0.18
-                and (0.35 <= aspect <= 2.3)
+                and (0.35 <= aspect <= 2.4)
             ):
                 det_obj = {
                     "class_id": 0,
@@ -1258,7 +1322,7 @@ def detect_objects_in_image(
                     "bbox": box,
                 }
                 raw_dets.append(det_obj)
-                fd_meta[tuple(box)] = (red_total, red_top, red_bot, aspect)
+                fd_meta[tuple(box)] = (max(red_total, hazy_red_frac), red_top, red_bot, aspect)
 
         # Unified Zero-Gap Cover Pouch Decision (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover')
         elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
@@ -1266,22 +1330,23 @@ def detect_objects_in_image(
             if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.45):
                 is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
                 has_allen_bar = (
-                    (bot_rh_excess >= 0.11 and max_w_bar >= 0.18)
-                    or (max_w_bar >= 0.24)
+                    (bot_rh_excess >= 0.095 and max_w_bar >= 0.14)
+                    or (max_w_bar >= 0.23)
                     or (card_contrast >= 0.58 and card_dark_bar >= 0.045)
-                    or (allen_pouch_score >= 0.44)
+                    or (allen_pouch_score >= 0.36)
+                    or (cid == 1 and conf >= 0.90 and bot_rh_excess >= 0.065 and allen_pouch_score >= 0.28)
                     or (is_edge_clipped and bot_rh_excess >= 0.06 and allen_pouch_score >= 0.27)
                 )
-                if cid == 1 and has_allen_bar and conf >= max(conf_thresh_ak, 0.78):
-                    win_cid, win_conf = 1, max(conf, float(p[1]))
-                elif cid == 1 and has_allen_bar:
-                    continue
-                elif cid == 3 and not has_allen_bar:
-                    win_cid, win_conf = 3, max(conf, float(p[3]))
-                elif has_allen_bar and float(p[1]) >= 0.18:
-                    win_cid, win_conf = 1, max(0.75, float(p[1]) + 0.5 * float(p[3]))
+                if float(p[1]) >= 0.80 and float(p[1]) > float(p[3]) * 3.0:
+                    win_cid, win_conf = 1, float(p[1])
+                elif float(p[3]) >= 0.68 and float(p[3]) > float(p[1]) * 2.0:
+                    win_cid, win_conf = 3, float(p[3])
+                elif has_allen_bar and float(p[1]) >= 0.20:
+                    win_cid, win_conf = 1, max(0.76, float(p[1]) + 0.5 * float(p[3]))
+                elif not has_allen_bar and float(p[3]) >= 0.20:
+                    win_cid, win_conf = 3, max(0.75, float(p[3]) + 0.5 * float(p[1]))
                 else:
-                    win_cid, win_conf = 3, max(0.75, float(p[1]) + float(p[3]))
+                    continue
 
                 raw_dets.append({
                     "class_id": win_cid,
@@ -1316,16 +1381,17 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-        # Class 4: WIKA Manual Booklet (loose on desk OR folded/tucked inside packed shipping bag!)
+        # Class 4: WIKA Manual Booklet (loose on desk OR folded/tucked inside hazy packed shipping bag!)
         elif cid == 4 and conf >= (conf_thresh_man * 0.66 if paper_total >= 0.42 and ink_inner >= 0.05 else conf_thresh_man):
             y_lim = 0.36 if conf >= 0.62 else 0.16
-            z_lim = 0.68 if conf >= 0.62 else 0.30
+            z_lim = 0.82 if conf >= 0.80 else (0.68 if conf >= 0.62 else 0.30)
+            has_print_texture = (ink_inner >= 0.013) or (conf >= 0.84 and float(fv[343]) >= 0.055)
             if (
                 red_total <= 0.15
                 and yellow_total <= y_lim
                 and zip_span <= z_lim
-                and (paper_inner >= 0.20 or paper_total >= 0.22)
-                and ink_inner >= 0.013
+                and (paper_inner >= 0.18 or paper_total >= 0.20)
+                and has_print_texture
                 and (0.32 <= aspect <= 3.8)
             ):
                 raw_dets.append({

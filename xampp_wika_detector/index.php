@@ -159,13 +159,13 @@
         </div>
         <div>
           <div id="qcHeadline" style="font-size:1.06rem;font-weight:800;color:#fca5a5">
-            🔴 RED LIGHT — WAITING FOR COMPLETE SET (Flow Detector + Plate + Allen in Cover + Manual)
+            🔴 RED LIGHT — STEP 1/2: DETECT ALL 3 PARTS FIRST (Flow Detector + Allen Key With Cover + Manual)
           </div>
           <div class="req-pills">
-            <span class="req-pill" id="pillFD">✗ Flow Detector</span>
-            <span class="req-pill" id="pillPL">✗ Front Plate</span>
-            <span class="req-pill" id="pillAK">✗ Allen Key (With Cover)</span>
-            <span class="req-pill" id="pillMN">✗ WIKA Manual</span>
+            <span class="req-pill" id="pillFD">✗ 1. Flow Detector</span>
+            <span class="req-pill" id="pillAK">✗ 2. Allen Key (With Cover)</span>
+            <span class="req-pill" id="pillMN">✗ 3. WIKA Manual</span>
+            <span class="req-pill" id="pillPL">⋯ Step 2: Front Plate</span>
           </div>
           <div id="perfStats" style="font-size:0.79rem;color:#94a3b8;margin-top:5px">Ready.</div>
         </div>
@@ -232,15 +232,31 @@ function playApprovalChime() {
   } catch (e) {}
 }
 
-function setPill(id, ok, label) {
+function setPill(id, ok, label, askNow) {
   const el = document.getElementById(id);
-  el.className = ok ? 'req-pill ok' : 'req-pill';
-  el.textContent = (ok ? '✓ ' : '✗ ') + label;
+  if (ok) {
+    el.className = 'req-pill ok';
+    el.textContent = '✓ ' + label;
+  } else if (askNow) {
+    el.className = 'req-pill';
+    el.style.background = 'rgba(245,158,11,0.24)';
+    el.style.color = '#fde68a';
+    el.style.borderColor = '#f59e0b';
+    el.textContent = '➜ SHOW ' + label.toUpperCase() + ' NOW!';
+    return;
+  } else {
+    el.className = 'req-pill';
+    el.textContent = '✗ ' + label;
+  }
+  el.style.background = '';
+  el.style.color = '';
+  el.style.borderColor = '';
 }
 
 async function applyQcStatusUI(qc, sourceMode) {
   if (!qc) return;
   const isGreen = (qc.light === 'GREEN');
+  const isStep2Prompt = (!isGreen && qc.step === 2 && !qc.saw_no_plate);
   document.getElementById('qcBeacon').className = isGreen ? 'qc-beacon green' : 'qc-beacon';
   document.getElementById('viewerBox').className = isGreen ? 'viewer green' : 'viewer';
   document.getElementById('redLamp').className = isGreen ? 'lamp red' : 'lamp red on';
@@ -248,13 +264,13 @@ async function applyQcStatusUI(qc, sourceMode) {
 
   const hl = document.getElementById('qcHeadline');
   hl.textContent = (isGreen ? '🟢 GREEN LIGHT — ' : '🔴 RED LIGHT — ') + qc.status_message;
-  hl.style.color = isGreen ? '#4ade80' : '#fca5a5';
+  hl.style.color = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
 
   document.getElementById('approvedSetsNum').textContent = qc.approved_count;
-  setPill('pillFD', qc.checks.flow_detector, 'Flow Detector');
-  setPill('pillPL', qc.checks.front_plate, 'Front Plate');
-  setPill('pillAK', qc.checks.allen_with_cover, 'Allen Key (With Cover)');
-  setPill('pillMN', qc.checks.manual, 'WIKA Manual');
+  setPill('pillFD', qc.checks.flow_detector, '1. Flow Detector', false);
+  setPill('pillAK', qc.checks.allen_with_cover, '2. Allen Key (With Cover)', false);
+  setPill('pillMN', qc.checks.manual, '3. WIKA Manual', false);
+  setPill('pillPL', qc.checks.front_plate, 'Front Plate', isStep2Prompt);
 
   if (qc.newly_approved && qc.approved_set) {
     playApprovalChime();
@@ -403,13 +419,16 @@ function drawOverlay(videoEl, detections, ms, qc) {
   ctx.clearRect(0, 0, vw, vh);
 
   const isGreen = qc && qc.light === 'GREEN';
-  ctx.fillStyle = isGreen ? 'rgba(20,83,45,0.88)' : 'rgba(127,29,29,0.88)';
-  ctx.fillRect(10, 10, Math.min(vw - 20, 580), 36);
-  ctx.fillStyle = isGreen ? '#4ade80' : '#fca5a5';
+  const isStep2Prompt = (!isGreen && qc && qc.step === 2 && !qc.saw_no_plate);
+  ctx.fillStyle = isGreen ? 'rgba(20,83,45,0.90)' : (isStep2Prompt ? 'rgba(146,64,14,0.92)' : 'rgba(127,29,29,0.88)');
+  ctx.fillRect(10, 10, Math.min(vw - 20, 620), 36);
+  ctx.fillStyle = isGreen ? '#4ade80' : (isStep2Prompt ? '#fde047' : '#fca5a5');
   ctx.font = 'bold 14px Segoe UI, sans-serif';
   const hud = isGreen
-    ? `GREEN — ${qc.active_set_code} APPROVED! (Approved Sets: ${qc.approved_count})`
-    : `RED — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Verify Full Set'}`;
+    ? `GREEN — ${qc.active_set_code} APPROVED & SCREENSHOT SAVED! (Approved Sets: ${qc.approved_count})`
+    : (isStep2Prompt
+        ? `✓ 3/3 PARTS DETECTED — STEP 2/2: NOW TURN & SHOW FRONT PLATE!`
+        : `RED (STEP ${qc && qc.step ? qc.step : 1}/2) — MISSING: ${(qc && qc.missing_parts && qc.missing_parts.length) ? qc.missing_parts.join(', ') : 'Show 3 Parts'}`);
   ctx.fillText(hud, 18, 33);
 
   detections.forEach(d => {

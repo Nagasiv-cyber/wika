@@ -462,5 +462,22 @@
     }
   ],
   "audit_10_face_purple_wall_NEG.jpg": [],
-  "audit_11_face_ceiling_fan_NEG.jpg": []
+  "audit_11_face_ceiling_fan_NEG.jpg": [],
+  "audit_12_webcam_packed_bag_3parts.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [185, 0, 368, 112]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [36, 12, 348, 272]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [82, 270, 344, 492]
+    }
+  ]
 }
