@@ -695,7 +695,8 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
 
     skin_m = compute_skin_mask(img_bgr)
     skin_dil = cv2.dilate((skin_m.astype(np.uint8)) * 255, np.ones((5, 5), np.uint8)) > 0
-    is_beige_wood = ((r_ch - b_ch) >= 11) & (S >= 18)
+    lab_b = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)[:, :, 2]
+    is_beige_wood = (((r_ch - b_ch) >= 5) & (S >= 13)) | (lab_b >= 133)
 
     ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv, bgr=img_bgr, soft=True), np.ones((9, 9), np.uint8))
     rmask_dil = cv2.dilate((((H <= 13) | (H >= 164)) & (S >= 45) & (V >= 30)).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
@@ -705,10 +706,10 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
     ink = ((bh_ink > 13) & (S < 82) & (~skin_dil) & (ymask_dil == 0) & (rmask_dil == 0)).astype(np.uint8) * 255
 
     for paper_cond in [
-        (S < 40) & (V > 165) & ((b_ch - r_ch) >= -14) & (~skin_dil) & (ymask_dil == 0),
+        (S < 40) & (V > 165) & ((b_ch - r_ch) >= -10) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0),
         (S < 48) & (V > 122) & ((b_ch - r_ch) >= 2) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
-        (S < 46) & (V > 126) & ((b_ch - r_ch) >= -10) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
-        (S < 76) & (V > 118) & ((b_ch - r_ch) >= 4) & (~skin_dil) & (ymask_dil == 0) & (rmask_dil == 0),
+        (S < 46) & (V > 126) & ((b_ch - r_ch) >= -8) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
+        (S < 72) & (V > 118) & ((b_ch - r_ch) >= 4) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
     ]:
         paper = (paper_cond.astype(np.uint8)) * 255
         paper_closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
@@ -728,6 +729,11 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
                     px, py = int(bw * 0.05), int(bh * 0.05)
                     proposals.append(clip_box([x - px, y - py, x + bw + px, y + bh + py], w, h))
+                    # When white paddle sits above an upright in-bag manual (audit_21), also propose lower/upper booklet sub-halves:
+                    if bh >= int(1.20 * bw):
+                        proposals.append(clip_box([x, y + int(0.34 * bh), x + bw, y + bh], w, h))
+                        proposals.append(clip_box([x, y + int(0.32 * bh), x + bw, y + int(0.91 * bh)], w, h))
+                        proposals.append(clip_box([x, y, x + bw, y + int(0.68 * bh)], w, h))
 
     # Diagonal / Front-Cover / Tucked-Manual Printed-Ink & Valve-Graphic Proposer:
     # Isolates WIKA logo + valve diagram + 'Contents' booklets even when tilted 35-45 deg in hand or inside a frosty bag!
@@ -925,7 +931,6 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
         target_sem_cids = [1, 2, 3]
     elif active_stage == 3:
         props.extend(_propose_manual_booklets(scan_img, gray, hsv))
-        props.extend(_propose_cover_pouches(scan_img, gray, hsv))
         target_sem_cids = [4]
     elif active_stage == 4:
         red_props = _propose_red_housings(scan_img, hsv, lab)
@@ -1980,15 +1985,14 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-        # Class 4: WIKA Manual Booklet (diagonal front cover, Contents back cover, or folded/tucked inside packed shipping bag!)
-        elif cid == 4 and conf >= (conf_thresh_man * 0.85 if paper_total >= 0.40 and ink_inner >= 0.045 else conf_thresh_man):
+        # Class 4: WIKA Manual Booklet (strictly rejects cast pipe saddle, black rubber C-gasket, U-bolt & 'TESTED' conduit face!)
+        elif cid == 4 and conf >= (conf_thresh_man * 0.90 if paper_total >= 0.45 and ink_inner >= 0.055 else conf_thresh_man):
             m_conf = conf
-            y_lim = 0.36 if m_conf >= 0.62 else 0.16
-            z_lim = 0.82 if m_conf >= 0.80 else (0.68 if m_conf >= 0.62 else 0.30)
-            has_print_texture = (ink_inner >= 0.013) or (m_conf >= 0.84 and float(fv[343]) >= 0.055)
+            y_lim = 0.055  # Real WIKA Manuals NEVER contain a yellow CAUTION pouch sticker!
+            z_lim = 0.65 if m_conf >= 0.86 else 0.30
+            has_print_texture = (ink_inner >= 0.013) or (m_conf >= 0.88 and float(fv[343]) >= 0.055)
             touches_corner = (box[0] <= 4 or box[2] >= w_img - 4) and (box[1] <= 4 or box[3] >= h_img - 4)
             is_tiny_cuff = touches_corner and ((w_box * h_box) < 0.036 * w_img * h_img)
-            # On bright white studio/tabletop scenes, reject tiny peripheral table strips whose outer border is pure white and lack dual-half booklet text
             ink_top_h = float(fv[331])
             ink_bot_h = float(fv[332])
             is_white_table_bleed = (pouch_white >= 0.55 and (w_box * h_box) < 0.032 * w_img * h_img and min(ink_top_h, ink_bot_h) < 0.012)
@@ -1998,17 +2002,44 @@ def detect_objects_in_image(
                 and red_total <= 0.15
                 and yellow_total <= y_lim
                 and zip_span <= z_lim
-                and (paper_inner >= 0.18 or paper_total >= 0.20)
+                and (paper_inner >= 0.18 or paper_total >= 0.22)
                 and has_print_texture
                 and (0.30 <= aspect <= 3.8)
             ):
-                raw_dets.append({
-                    "class_id": 4,
-                    "class_name": CLASS_NAMES[4],
-                    "short_label": SHORT_LABELS[4],
-                    "confidence": m_conf,
-                    "bbox": box,
-                })
+                # Physical Typography vs Cast-Metal Pipe Saddle / Black Rubber C-Gasket / Desk Cable Guard:
+                roi_m128 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (128, 128), interpolation=cv2.INTER_AREA)
+                g_m128 = cv2.cvtColor(roi_m128, cv2.COLOR_BGR2GRAY)
+                hsv_m128 = cv2.cvtColor(roi_m128, cv2.COLOR_BGR2HSV)
+                lab_m128 = cv2.cvtColor(roi_m128, cv2.COLOR_BGR2LAB)
+                s_m128, v_m128 = hsv_m128[:, :, 1], hsv_m128[:, :, 2]
+                # Require true cool/neutral paper sheet pixels (rejecting black USB wires lying over warm beige wood desk Lab B >= 133!)
+                cool_sheet_frac = float(((s_m128 < 56) & (v_m128 > 114) & (lab_m128[:, :, 2] <= 131)).mean())
+                bh5_m = cv2.morphologyEx(g_m128, cv2.MORPH_BLACKHAT, np.ones((5, 5), np.uint8))
+                fine_ink_m = (bh5_m > 16) & (s_m128 < 70)
+                inner_fine_m = (fine_ink_m[12:116, 12:116].astype(np.uint8)) * 255
+                fine_pct_m = float(fine_ink_m[12:116, 12:116].mean())
+                nl_fm, _, st_fm, _ = cv2.connectedComponentsWithStats(inner_fine_m)
+                char_blobs_m = sum(1 for k_i in range(1, nl_fm) if 3 <= st_fm[k_i][4] <= 180)
+                thick_dark_m = cv2.erode(((g_m128 < 95) & (s_m128 < 85)).astype(np.uint8) * 255, np.ones((5, 5), np.uint8)) > 0
+                thick_pct_m = float(thick_dark_m[12:116, 12:116].mean())
+
+                p90_v_m = float(np.percentile(v_m128, 90))
+                is_saddle_or_wire = (
+                    (cool_sheet_frac < 0.24)
+                    or (p90_v_m < 148.0)
+                    or (touches_corner and p90_v_m < 158.0)
+                    or (thick_pct_m > 0.043)
+                    or (thick_pct_m > max(0.024, fine_pct_m * 2.15) and fine_pct_m < 0.032)
+                    or (fine_pct_m < 0.0091 and char_blobs_m <= 6 and not (m_conf >= 0.96 and thick_pct_m <= 0.005))
+                )
+                if not is_saddle_or_wire:
+                    raw_dets.append({
+                        "class_id": 4,
+                        "class_name": CLASS_NAMES[4],
+                        "short_label": SHORT_LABELS[4],
+                        "confidence": m_conf,
+                        "bbox": box,
+                    })
 
         # Class 5: Metallic Silver Front Plate ('WIKA FSFD 4') — supports upright, 45-deg tilted, 3D foreshortened & glared views!
         elif (cid == 5 and conf >= conf_thresh_plate) or (float(p[5]) >= max(0.38, conf_thresh_plate * 0.72) and float(fv[413]) >= 0.18 and silver_core >= 0.38):

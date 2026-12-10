@@ -690,5 +690,46 @@
         402
       ]
     }
-  ]
+  ],
+  "audit_27_saddle_ubolt_bag_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        180,
+        0,
+        418,
+        175
+      ]
+    }
+  ],
+  "audit_28_saddle_ubolt_bag_2.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        198,
+        0,
+        428,
+        202
+      ]
+    }
+  ],
+  "audit_29_saddle_ubolt_bag_3.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        210,
+        0,
+        425,
+        206
+      ]
+    }
+  ],
+  "audit_30_saddle_only_no_manual_1.jpg": [],
+  "audit_31_saddle_only_no_manual_2.jpg": [],
+  "audit_32_saddle_only_no_manual_3.jpg": [],
+  "audit_33_saddle_only_no_manual_4.jpg": [],
+  "audit_34_saddle_only_no_manual_5.jpg": []
 }
