@@ -13,6 +13,9 @@ set (`outputs/approved_sets/`), and increments the Approved Sets Counter!
 """
 
 import os
+os.environ.setdefault("OMP_NUM_THREADS", "4")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
+os.environ.setdefault("MKL_NUM_THREADS", "4")
 import sys
 import io
 import csv
@@ -37,6 +40,7 @@ sys.path.insert(0, os.path.join(SCRIPT_DIR, "src"))
 from ml_detector_core import (
     detect_objects_in_image,
     render_segmentation_overlay,
+    load_locateanything_yolo,
     compute_iou,
     CLASS_NAMES,
     SHORT_LABELS,
@@ -261,6 +265,19 @@ def clear_all_records():
         conn.close()
 
 
+LA_ENGINE_CACHE = None
+
+
+def attach_locateanything_engine(bundle):
+    global LA_ENGINE_CACHE
+    if LA_ENGINE_CACHE is None:
+        LA_ENGINE_CACHE = load_locateanything_yolo(os.path.join(SCRIPT_DIR, "models"))
+        if LA_ENGINE_CACHE is not None:
+            print(f"Attached LocateAnything YOLO11m-Seg v2 Hybrid Co-Calibrator ({LA_ENGINE_CACHE['device']}) from {LA_ENGINE_CACHE['weights_path']}")
+    bundle["locateanything_engine"] = LA_ENGINE_CACHE
+    return bundle
+
+
 def load_or_rebuild_cloud_model():
     if os.path.exists(MODEL_PATH):
         try:
@@ -268,11 +285,11 @@ def load_or_rebuild_cloud_model():
             if bundle.get("feature_dim") == 416:
                 mdl = bundle.get("fast_model", bundle["best_model"])
                 _ = mdl.predict_proba(np.zeros((1, 416), dtype=np.float32))
-                ver = bundle.get("calibration_version") or bundle.get("version") or "v7.0-qc-set"
-                print(f"Loaded v7 QC Set-Approval 6-Class ML model ({ver}) from {MODEL_PATH}")
-                return bundle
+                ver = bundle.get("calibration_version") or bundle.get("version") or "v8.3-hybrid-locateanything"
+                print(f"Loaded WIKA 6-Class Hybrid Segmentation ML model ({ver}) from {MODEL_PATH}")
+                return attach_locateanything_engine(bundle)
         except Exception as exc:
-            print(f"[Cloud ABI Notice] Rebuilding v7 6-class model natively ({exc})...")
+            print(f"[Cloud ABI Notice] Rebuilding 6-class model natively ({exc})...")
 
     npz_path = next((p for p in [FEATURES_NPZ_V6, FEATURES_NPZ_V5, FEATURES_NPZ_V4] if os.path.exists(p)), None)
     if not npz_path:
@@ -282,7 +299,7 @@ def load_or_rebuild_cloud_model():
     arr = np.load(npz_path)
     X, y = arr["X"], arr["y"]
     hgb = HistGradientBoostingClassifier(
-        max_iter=360, learning_rate=0.065, max_depth=10, min_samples_leaf=8, l2_regularization=1.2, random_state=42
+        max_iter=300, learning_rate=0.07, max_depth=9, min_samples_leaf=8, l2_regularization=1.2, early_stopping=True, random_state=42
     )
     hgb.fit(X, y)
     bundle = {
@@ -291,14 +308,14 @@ def load_or_rebuild_cloud_model():
         "class_names": CLASS_NAMES,
         "short_labels": SHORT_LABELS,
         "feature_dim": int(X.shape[1]),
-        "calibration_version": "7.0-cloud-native-qc",
+        "calibration_version": "8.3-cloud-native-hybrid",
     }
     try:
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
         joblib.dump(bundle, MODEL_PATH)
     except Exception:
         pass
-    return bundle
+    return attach_locateanything_engine(bundle)
 
 
 MODEL_BUNDLE = load_or_rebuild_cloud_model()
@@ -2202,9 +2219,12 @@ class DetectorHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
         elif parsed.path == "/api/health":
+            la_eng = MODEL_BUNDLE.get("locateanything_engine")
             self._send_json({
                 "status": "ok",
-                "engine": "v7.0-qc-set-approval",
+                "engine": MODEL_BUNDLE.get("calibration_version", "8.3-hybrid-locateanything-tucked-manual"),
+                "locateanything_hybrid": bool(la_eng is not None),
+                "locateanything_device": la_eng.get("device") if la_eng else "distilled_priors",
                 "approved_count": get_approved_sets_count(),
                 "classes": list(SHORT_LABELS.values()),
             })

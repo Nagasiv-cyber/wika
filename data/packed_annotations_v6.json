@@ -614,5 +614,231 @@
         866
       ]
     }
+  ],
+  "tucked_man_01_paddle_left_1.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        68,
+        42,
+        282,
+        316
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        176,
+        512,
+        686,
+        906
+      ]
+    }
+  ],
+  "tucked_man_02_paddle_left_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        168,
+        48,
+        298,
+        290
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        252,
+        415,
+        538,
+        728
+      ]
+    }
+  ],
+  "tucked_man_03_paddle_left_3.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        170,
+        170,
+        376,
+        456
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        226,
+        560,
+        625,
+        1020
+      ]
+    }
+  ],
+  "tucked_man_04_ubolt_front_1.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        286,
+        140,
+        642,
+        476
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        212,
+        198,
+        532,
+        488
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        80,
+        610,
+        676,
+        1022
+      ]
+    }
+  ],
+  "tucked_man_05_ubolt_front_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        215,
+        160,
+        486,
+        272
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        210,
+        240,
+        508,
+        502
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        112,
+        595,
+        592,
+        1022
+      ]
+    }
+  ],
+  "tucked_man_06_ubolt_front_3.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        154,
+        10,
+        736,
+        316
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        114,
+        120,
+        668,
+        466
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        138,
+        554,
+        552,
+        896
+      ]
+    }
+  ],
+  "tucked_man_07_ubolt_front_4.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        280,
+        224,
+        632,
+        456
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        254,
+        272,
+        592,
+        504
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        222,
+        598,
+        544,
+        1022
+      ]
+    }
+  ],
+  "tucked_man_08_ubolt_front_5.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        262,
+        174,
+        664,
+        372
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        232,
+        252,
+        616,
+        480
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        238,
+        544,
+        546,
+        792
+      ]
+    }
   ]
 }

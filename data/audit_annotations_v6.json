@@ -731,5 +731,27 @@
   "audit_31_saddle_only_no_manual_2.jpg": [],
   "audit_32_saddle_only_no_manual_3.jpg": [],
   "audit_33_saddle_only_no_manual_4.jpg": [],
-  "audit_34_saddle_only_no_manual_5.jpg": []
+  "audit_34_saddle_only_no_manual_5.jpg": [],
+  "audit_35_phone_tucked_manual_webcam.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        76,
+        196,
+        448,
+        366
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        24,
+        212,
+        412,
+        448
+      ]
+    }
+  ]
 }
