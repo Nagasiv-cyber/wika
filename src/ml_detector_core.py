@@ -2082,9 +2082,10 @@ def detect_objects_in_image(
     nms_iou=0.34,
     max_scan_dim=544,
     active_stage=None,
+    use_locateanything=True,
 ):
     """
-    v8 Pixel-Semantic + Polygon Contour Mask Segmentation Engine (with Stage-Focused <40ms 30s QC Mode):
+    v8.3 Hybrid Pixel-Semantic + LocateAnything Co-Calibrated Segmentation Engine (30s QC Mode):
       - Class 0: Flow Detector (segmented contour mask + 'With Plate' / 'No Plate')
       - Class 1: Allen Key (With Cover)
       - Class 2: Allen Key (Without Cover)
@@ -2093,8 +2094,12 @@ def detect_objects_in_image(
       - Class 5: Front Plate
     """
     h_img, w_img = img_bgr.shape[:2]
-    # Co-Calibration Step 1: Query sibling LocateAnything YOLO11m-Seg v2 neural segmenter when attached (<35 ms on GPU!)
-    la_preds = predict_locateanything_yolo(img_bgr, model_bundle.get("locateanything_engine"), active_stage=active_stage)
+    # Co-Calibration Step 1: Query sibling LocateAnything YOLO11m-Seg v2 neural segmenter when attached & enabled (<35 ms on CUDA)
+    la_preds = (
+        predict_locateanything_yolo(img_bgr, model_bundle.get("locateanything_engine"), active_stage=active_stage)
+        if use_locateanything
+        else []
+    )
 
     # Run ultra-fast stage proposals first; invoke dense pixel_seg_model grid when full-scene or fallback needed (<65ms live latency!)
     sem_grid = None if active_stage in (1, 2, 3, 4) else predict_semantic_grid(img_bgr, model_bundle, grid_n=10)

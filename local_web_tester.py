@@ -2086,10 +2086,17 @@ def run_static_detection(img_bgr, conf_fd, conf_plate, conf_ak, conf_cover, conf
     }
 
 
+WEBCAM_MISS_STREAK = 0
+
+
 def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak, conf_cover, conf_man, auto_record=True, kit_session="SET-001"):
-    global PREV_WEBCAM_DETS
+    global PREV_WEBCAM_DETS, WEBCAM_MISS_STREAK
     t0 = time.perf_counter()
     active_stg = get_active_webcam_stage()
+    la_eng = MODEL_BUNDLE.get("locateanything_engine")
+    is_cuda_la = bool(la_eng and str(la_eng.get("device", "")).startswith("cuda"))
+    # Run LocateAnything on every frame on CUDA (<40ms); on CPU keep live stream at ~100ms FPS and trigger LocateAnything neural boost as miss-rescue!
+    use_la_now = is_cuda_la or (la_eng is not None and active_stg in (2, 3, 4) and WEBCAM_MISS_STREAK >= 6 and (WEBCAM_MISS_STREAK % 8 == 6))
     raw_dets, n_props = detect_objects_in_image(
         img_bgr,
         MODEL_BUNDLE,
@@ -2100,7 +2107,12 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak,
         conf_thresh_man=conf_man,
         max_scan_dim=512,
         active_stage=active_stg,
+        use_locateanything=use_la_now,
     )
+    if raw_dets:
+        WEBCAM_MISS_STREAK = 0
+    else:
+        WEBCAM_MISS_STREAK += 1
     dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     # Keep unscaled copy (including unscaled segmentation polygon!) for crisp 4-stage QC screenshot rendering on img_bgr
