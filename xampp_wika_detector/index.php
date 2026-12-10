@@ -525,9 +525,10 @@ function drawOverlay(videoEl, detections, ms, qc) {
   const ordered = [...detections].sort((a, b) => (a.class_id === 5 ? 1 : 0) - (b.class_id === 5 ? 1 : 0));
   ordered.forEach(d => {
     const isNoPlate = (d.class_id === 0 && d.plate_status === 'no_plate');
-    const strokeCol = isNoPlate ? '#ef4444' : (STROKE_COLS[d.class_id] || '#22c55e');
-    const fillCol   = isNoPlate ? 'rgba(239, 68, 68, 0.36)' : (FILL_COLS[d.class_id] || 'rgba(34, 197, 94, 0.34)');
-    const bgCol     = isNoPlate ? '#991b1b' : (BG_COLS[d.class_id] || '#15803d');
+    const isShowPlate = (d.class_id === 0 && d.plate_status === 'show_plate');
+    const strokeCol = isNoPlate ? '#ef4444' : (isShowPlate ? '#f97316' : (STROKE_COLS[d.class_id] || '#22c55e'));
+    const fillCol   = isNoPlate ? 'rgba(239, 68, 68, 0.36)' : (isShowPlate ? 'rgba(249, 115, 22, 0.34)' : (FILL_COLS[d.class_id] || 'rgba(34, 197, 94, 0.34)'));
+    const bgCol     = isNoPlate ? '#991b1b' : (isShowPlate ? '#9a3412' : (BG_COLS[d.class_id] || '#15803d'));
 
     const poly = (d.polygon && d.polygon.length >= 3)
       ? d.polygon

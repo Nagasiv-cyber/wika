@@ -169,9 +169,13 @@ def main():
         all_scenes.append((fn, im_p, packed_ann[fn]))
 
     X_list, y_list = [], []
-    aug_counts = {0: 34, 1: 44, 2: 50, 3: 140, 4: 58, 5: 145}
+    aug_counts = {0: 26, 1: 36, 2: 40, 3: 110, 4: 64, 5: 110}
+    beige_bg = audit_imgs.get("audit_25_empty_beige_desk_NEG.jpg")
+    t_loop = time.perf_counter()
 
-    for fn, img, objs in all_scenes:
+    for s_idx, (fn, img, objs) in enumerate(all_scenes):
+        if s_idx % 15 == 0:
+            print(f"  [v6 features] scene {s_idx}/{len(all_scenes)} ({fn}) X_len={len(X_list)} elapsed={time.perf_counter()-t_loop:.1f}s", flush=True)
         h, w = img.shape[:2]
 
         for obj in objs:
@@ -198,6 +202,11 @@ def main():
                     if rng.random() < 0.5:
                         patch = cv2.flip(patch, 1)
                     patch = rotate_90_random(patch, rng)
+                    if rng.random() < 0.55:
+                        ang = float(rng.uniform(-28.0, 28.0))
+                        ph_c, pw_c = patch.shape[:2]
+                        M_p = cv2.getRotationMatrix2D((pw_c / 2, ph_c / 2), ang, 1.0)
+                        patch = cv2.warpAffine(patch, M_p, (pw_c, ph_c), borderMode=cv2.BORDER_REPLICATE)
                     if rng.random() < 0.45 and min(patch.shape[:2]) > 210:
                         sc_sim = int(rng.integers(140, 225))
                         patch = cv2.resize(patch, (sc_sim, sc_sim), interpolation=cv2.INTER_AREA)
@@ -209,11 +218,32 @@ def main():
                     patch = rotate_90_random(patch, rng)
                     if rng.random() < 0.20:
                         patch = overexpose_augment(patch, rng)
-                elif cid == 4:  # WIKA Manual (loose or tucked!)
-                    patch = rotate_90_random(patch, rng)
+                elif cid == 4:  # WIKA Manual (loose, 35-55 deg diagonal hand-held, or tucked inside frosty bag!)
+                    if rng.random() < 0.5:
+                        patch = rotate_90_random(patch, rng)
+                    if rng.random() < 0.72:
+                        ang = float(rng.uniform(-54.0, 54.0))
+                        ph_c, pw_c = patch.shape[:2]
+                        cos_a, sin_a = abs(np.cos(np.deg2rad(ang))), abs(np.sin(np.deg2rad(ang)))
+                        nw = int(pw_c * cos_a + ph_c * sin_a)
+                        nh = int(pw_c * sin_a + ph_c * cos_a)
+                        M_m = cv2.getRotationMatrix2D((pw_c / 2.0, ph_c / 2.0), ang, 1.0)
+                        M_m[0, 2] += (nw - pw_c) / 2.0
+                        M_m[1, 2] += (nh - ph_c) / 2.0
+                        if beige_bg is not None and rng.random() < 0.75:
+                            bh_g, bw_g = beige_bg.shape[:2]
+                            bx0 = int(rng.integers(0, max(1, bw_g - 240)))
+                            by0 = int(rng.integers(0, max(1, bh_g - 240)))
+                            canvas_m = cv2.resize(beige_bg[by0:min(bh_g, by0 + 240), bx0:min(bw_g, bx0 + 240)], (nw, nh))
+                            warped_m = cv2.warpAffine(patch, M_m, (nw, nh), borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+                            mask_m = cv2.warpAffine(np.full((ph_c, pw_c), 255, dtype=np.uint8), M_m, (nw, nh), flags=cv2.INTER_NEAREST) > 0
+                            canvas_m[mask_m] = warped_m[mask_m]
+                            patch = canvas_m
+                        else:
+                            patch = cv2.warpAffine(patch, M_m, (nw, nh), borderMode=cv2.BORDER_REPLICATE)
                     if rng.random() < 0.35:
                         patch = cv2.GaussianBlur(patch, (5, 5), 1.2)
-                    if rng.random() < 0.25:
+                    if rng.random() < 0.28:
                         patch = add_plastic_glare_overlay(patch, rng)
                 elif cid == 5:  # Silver Front Plate ('WIKA FSFD 4') — multi-angle, 45-deg tilt, 3D foreshortened & bright webcam glare!
                     if rng.random() < 0.65:
@@ -238,13 +268,14 @@ def main():
                 X_list.append(extract_roi_features(aug_patch))
                 y_list.append(cid)
 
-        # Extra boost for real hazy laptop-webcam captures (audit_12 packed bag + audit_13 webcam front plate)
-        if fn.startswith(("audit_12", "audit_13")):
+        # Extra boost for real laptop-webcam captures (audit_12..26: packed bag, empty hand-held covers, diagonal manuals, front plates)
+        if fn.startswith(("audit_12", "audit_13", "audit_15", "audit_16", "audit_17", "audit_18", "audit_19", "audit_20", "audit_21", "audit_22", "audit_23", "audit_24", "audit_26")):
             for obj in objs:
                 cid = obj["class_id"]
                 gx1, gy1, gx2, gy2 = obj["bbox"]
                 gw, gh = gx2 - gx1, gy2 - gy1
-                for _ in range(75):
+                n_boost = 75 if cid in (3, 4) else 48
+                for _ in range(n_boost):
                     jb = clip_box([
                         gx1 + int(rng.uniform(-0.08, 0.08) * gw),
                         gy1 + int(rng.uniform(-0.08, 0.08) * gh),
@@ -378,10 +409,13 @@ def main():
 
     X = np.vstack(X_list).astype(np.float32)
     y = np.array(y_list, dtype=np.int32)
-    print(f"v6 Dataset Built: X={X.shape} | " + ", ".join(f"C{c}({CLASS_NAMES[c]})={int((y==c).sum())}" for c in range(7)))
+    print(f"v6 Dataset Built: X={X.shape} | " + ", ".join(f"C{c}({CLASS_NAMES[c]})={int((y==c).sum())}" for c in range(7)), flush=True)
 
     for npz_name in ["roi_features_v6.npz", "roi_features_v5.npz", "roi_features_v4.npz"]:
         np.savez_compressed(os.path.join(ROI_DATA_DIR, npz_name), X=X, y=y)
+    if "--build-features-only" in sys.argv:
+        print("Saved roi_features_v6.npz (--build-features-only complete).", flush=True)
+        return
 
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.18, random_state=42, stratify=y)
 

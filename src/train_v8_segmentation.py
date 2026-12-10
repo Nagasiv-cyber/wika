@@ -168,7 +168,7 @@ def main():
             if nim is not None:
                 all_scenes.append((neg_fn, nim, []))
 
-    print(f"Loaded {len(all_scenes)} total multi-domain scenes for v8 Pixel-Segmentation training...")
+    print(f"Loaded {len(all_scenes)} total multi-domain scenes for v8.1 Pixel-Segmentation training...", flush=True)
 
     # ---------------------------------------------------------------------
     # 1. Build Dense Pixel-Grid Semantic Segmentation Dataset (36-D)
@@ -183,7 +183,7 @@ def main():
         yp_list.append(y_grid)
 
         # Horizontal flip + photometric + webcam-haze semantic grid augmentations
-        n_scene_aug = 4 if (not objs or fn.startswith(("plate_var_", "audit_12", "audit_13", "audit_10", "audit_11", "fullset_"))) else 2
+        n_scene_aug = 4 if (not objs or fn.startswith(("plate_var_", "audit_12", "audit_13", "audit_15", "audit_16", "audit_17", "audit_18", "audit_19", "audit_20", "audit_21", "audit_22", "audit_23", "audit_24", "audit_25", "audit_10", "audit_11", "fullset_"))) else 2
         for k_aug in range(n_scene_aug):
             aug_im = photometric_augment(img, rng)
             if k_aug % 2 == 1 and objs:
@@ -240,17 +240,17 @@ def main():
 
     Xp_tr, Xp_te, yp_tr, yp_te = train_test_split(Xp, yp, test_size=0.15, random_state=42, stratify=yp)
     pixel_seg_model = HistGradientBoostingClassifier(
-        max_iter=220,
-        learning_rate=0.075,
-        max_depth=9,
+        max_iter=135,
+        learning_rate=0.085,
+        max_depth=8,
         min_samples_leaf=14,
         l2_regularization=1.2,
         random_state=42,
     )
-    print("Training 7-Class Dense Pixel Semantic Segmenter (pixel_seg_model)...")
+    print("Training 7-Class Dense Pixel Semantic Segmenter (pixel_seg_model)...", flush=True)
     pixel_seg_model.fit(Xp_tr, yp_tr)
     pix_acc = accuracy_score(yp_te, pixel_seg_model.predict(Xp_te))
-    print(f"Pixel Semantic Segmenter Hold-Out Accuracy: {pix_acc * 100:.2f}%")
+    print(f"Pixel Semantic Segmenter Hold-Out Accuracy: {pix_acc * 100:.2f}%", flush=True)
     pixel_seg_model.fit(Xp, yp)
 
     # ---------------------------------------------------------------------
@@ -263,27 +263,27 @@ def main():
         f"Mask-Instance Dataset: X={X_inst.shape} | "
         + ", ".join(f"C{c}={int((y_inst==c).sum())}" for c in range(7))
     )
-    np.savez_compressed(os.path.join(ROI_DATA_DIR, "roi_features_v6.npz"), X=X_inst, y=y_inst)
+    np.savez_compressed(os.path.join(ROI_DATA_DIR, "roi_features_v8_1.npz"), X=X_inst, y=y_inst)
 
     Xi_tr, Xi_te, yi_tr, yi_te = train_test_split(X_inst, y_inst, test_size=0.16, random_state=42, stratify=y_inst)
     fast_hgb = HistGradientBoostingClassifier(
-        max_iter=360,
-        learning_rate=0.065,
-        max_depth=10,
+        max_iter=260,
+        learning_rate=0.075,
+        max_depth=9,
         min_samples_leaf=8,
         l2_regularization=1.2,
         random_state=42,
     )
-    print("Training v8 Mask-Instance Classifier (fast_model)...")
+    print("Training v8.1 Mask-Instance Classifier (fast_model)...", flush=True)
     fast_hgb.fit(Xi_tr, yi_tr)
     yi_pred = fast_hgb.predict(Xi_te)
     inst_acc = accuracy_score(yi_te, yi_pred)
-    print(f"v8 Mask-Instance Hold-Out Accuracy: {inst_acc * 100:.2f}%")
-    print(classification_report(yi_te, yi_pred, target_names=[CLASS_NAMES[i] for i in range(7)], digits=4))
+    print(f"v8.1 Mask-Instance Hold-Out Accuracy: {inst_acc * 100:.2f}%", flush=True)
+    print(classification_report(yi_te, yi_pred, target_names=[CLASS_NAMES[i] for i in range(7)], digits=4), flush=True)
     fast_hgb.fit(X_inst, y_inst)
 
     bundle = {
-        "model_name": "HistGradientBoosting_v8_PixelSegmentation_4Stage30s",
+        "model_name": "HistGradientBoosting_v8_1_AccuratePixelSegmentation_4Stage30s",
         "pixel_seg_model": pixel_seg_model,
         "fast_model": fast_hgb,
         "best_model": fast_hgb,
@@ -293,7 +293,7 @@ def main():
         "short_labels": SHORT_LABELS,
         "test_accuracy": float(inst_acc),
         "pixel_seg_accuracy": float(pix_acc),
-        "calibration_version": "8.0-pixel-segmentation-4stage-30s",
+        "calibration_version": "8.1-accurate-segmentation-4stage-30s",
     }
     joblib.dump(bundle, os.path.join(MODEL_DIR, "wika_ml_detector.joblib"))
     print(f"Saved v8 Segmentation Bundle -> models/wika_ml_detector.joblib in {time.perf_counter() - t_start:.1f}s")

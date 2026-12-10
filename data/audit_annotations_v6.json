@@ -467,22 +467,228 @@
     {
       "class_id": 4,
       "label": "manual",
-      "bbox": [185, 0, 368, 112]
+      "bbox": [
+        185,
+        0,
+        368,
+        112
+      ]
     },
     {
       "class_id": 1,
       "label": "allen_key_with_cover",
-      "bbox": [36, 12, 348, 272]
+      "bbox": [
+        36,
+        12,
+        348,
+        272
+      ]
     },
     {
       "class_id": 0,
       "label": "flow_detector",
-      "bbox": [82, 270, 344, 492]
+      "bbox": [
+        82,
+        270,
+        344,
+        492
+      ]
     }
   ],
   "audit_13_webcam_front_plate.jpg": [
-    {"class_id": 0, "label": "flow_detector", "bbox": [0, 0, 392, 424]},
-    {"class_id": 5, "label": "front_plate", "bbox": [0, 245, 344, 424]}
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        0,
+        0,
+        392,
+        424
+      ]
+    },
+    {
+      "class_id": 5,
+      "label": "front_plate",
+      "bbox": [
+        0,
+        245,
+        344,
+        424
+      ]
+    }
   ],
-  "audit_14_desk_phone_corner_NEG.jpg": []
+  "audit_14_desk_phone_corner_NEG.jpg": [],
+  "audit_15_handheld_empty_cover_1.jpg": [
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        0,
+        174,
+        488,
+        518
+      ]
+    }
+  ],
+  "audit_16_handheld_empty_cover_2.jpg": [
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        65,
+        190,
+        520,
+        514
+      ]
+    }
+  ],
+  "audit_17_handheld_empty_cover_3.jpg": [
+    {
+      "class_id": 3,
+      "label": "only_cover",
+      "bbox": [
+        38,
+        60,
+        512,
+        418
+      ]
+    }
+  ],
+  "audit_18_handheld_manual_diag_right.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        158,
+        120,
+        672,
+        518
+      ]
+    }
+  ],
+  "audit_19_handheld_manual_diag_left.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        58,
+        36,
+        492,
+        492
+      ]
+    }
+  ],
+  "audit_20_handheld_manual_sideways_contents.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        125,
+        58,
+        592,
+        408
+      ]
+    }
+  ],
+  "audit_21_inbag_manual_upright.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        14,
+        178,
+        300,
+        478
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        10,
+        404,
+        272,
+        518
+      ]
+    }
+  ],
+  "audit_22_inbag_manual_diagonal.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        0,
+        74,
+        250,
+        428
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        28,
+        304,
+        254,
+        494
+      ]
+    }
+  ],
+  "audit_23_packed_bag_allen_and_fd.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        0,
+        12,
+        316,
+        266
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        44,
+        264,
+        376,
+        518
+      ]
+    }
+  ],
+  "audit_24_webcam_packed_plate.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        0,
+        26,
+        306,
+        478
+      ]
+    },
+    {
+      "class_id": 5,
+      "label": "front_plate",
+      "bbox": [
+        24,
+        326,
+        286,
+        460
+      ]
+    }
+  ],
+  "audit_25_empty_beige_desk_NEG.jpg": [],
+  "audit_26_handheld_fd_back_no_plate.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        0,
+        28,
+        398,
+        402
+      ]
+    }
+  ]
 }

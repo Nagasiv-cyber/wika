@@ -155,12 +155,27 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
                 key=lambda d: (round(float(d["confidence"]), 2), -((d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]))),
                 reverse=True,
             )
+        elif cid == 4:
+            max_x = max([d["bbox"][2] for d in detections], default=640)
+            max_y = max([d["bbox"][3] for d in detections], default=480)
+            est_img_a = float(max(1, max_x * max_y))
+            cls_dets = sorted(
+                [d for d in detections if d["class_id"] == 4],
+                key=lambda d: (
+                    1 if d["confidence"] >= 0.88 else 0,
+                    1 if (0.045 * est_img_a <= (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]) <= 0.48 * est_img_a) else 0,
+                    (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]),
+                    d["confidence"],
+                ),
+                reverse=True,
+            )
         else:
             cls_dets = sorted([d for d in detections if d["class_id"] == cid], key=lambda d: d["confidence"], reverse=True)
         kept = []
         for cand in cls_dets:
             b1 = cand["bbox"]
             a1 = max(1, (b1[2] - b1[0]) * (b1[3] - b1[1]))
+            cx1, cy1 = 0.5 * (b1[0] + b1[2]), 0.5 * (b1[1] + b1[3])
             suppress = False
             for prev in kept:
                 b2 = prev["bbox"]
@@ -170,6 +185,9 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
                     break
                 inter = compute_intersection_area(b1, b2)
                 if inter / float(min(a1, a2)) >= c_cont:
+                    suppress = True
+                    break
+                if cid == 4 and (b2[0] <= cx1 <= b2[2] and b2[1] <= cy1 <= b2[3]):
                     suppress = True
                     break
             if not suppress:
@@ -195,10 +213,10 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
             if {cid1, cid2} == {1, 3} and (iou >= 0.25 or min_cont >= 0.45):
                 conflict = True
                 break
-            if cid1 in (1, 3) and cid2 == 4 and iou >= 0.76:
+            if cid1 in (1, 3) and cid2 == 4 and (iou >= 0.35 or min_cont >= 0.50):
                 conflict = True
                 break
-            if cid1 == 4 and cid2 in (1, 3) and iou >= 0.76:
+            if cid1 == 4 and cid2 in (1, 3) and (iou >= 0.35 or min_cont >= 0.50):
                 conflict = True
                 break
         if not conflict:
@@ -256,11 +274,11 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
     elif mode == "webcam_haze":
         skin_m = compute_skin_mask(bgr)
         cond = (
-            ((H <= 11) | (H >= 163))
-            & (S >= 34)
+            ((H <= 10) | (H >= 164))
+            & (S >= 35)
             & (V >= 32)
-            & ((r - g) >= 14)
-            & ((r - b) >= 8)
+            & ((r - g) >= 15)
+            & ((r - b) >= 9)
             & (A >= 134)
             & ((A - B_lab) >= 6)
             & (B_lab >= 124)
@@ -269,14 +287,14 @@ def compute_industrial_red_mask(bgr, hsv=None, lab=None, mode="standard"):
     elif mode == "packed_shadow":
         skin_m = compute_skin_mask(bgr)
         cond = (
-            ((H <= 12) | (H >= 166))
+            ((H <= 11) | (H >= 166))
             & (S >= 44)
             & (V >= 16)
-            & ((r - g) >= 12)
+            & ((r - g) >= 14)
             & ((r - b) >= 12)
-            & (r * 100 >= (b + 1) * 118)
-            & (A >= 133)
-            & ((A - B_lab) >= 0)
+            & (r * 100 >= (b + 1) * 120)
+            & (A >= 134)
+            & ((A - B_lab) >= 3)
             & (B_lab >= 126)
             & (~skin_m)
         )
@@ -470,7 +488,12 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
                         plate_props.append(clip_box([rx1 + px - pad_x, ry1 + py - pad_y, rx1 + px + pw + pad_x, ry1 + py + ph + pad_y], w, h))
 
         # Canonical lower-face & 3D right-face silver plate checks under heavy plastic bag crease glare:
-        for cy1_f, cy2_f, cx1_f, cx2_f in [(0.62, 0.91, 0.12, 0.90), (0.60, 0.93, 0.42, 0.93), (0.20, 0.62, 0.14, 0.92)]:
+        for cy1_f, cy2_f, cx1_f, cx2_f in [
+            (0.62, 0.91, 0.12, 0.90),
+            (0.68, 0.96, 0.08, 0.93),
+            (0.60, 0.93, 0.42, 0.93),
+            (0.20, 0.62, 0.14, 0.92),
+        ]:
             cy1, cy2 = int(rh * cy1_f), int(rh * cy2_f)
             cx1, cx2 = int(rw * cx1_f), int(rw * cx2_f)
             if cy2 > cy1 + 10 and cx2 > cx1 + 16:
@@ -480,8 +503,26 @@ def _propose_front_plates(img_bgr, hsv, lab, red_proposals):
                 ox2, oy2 = min(rw, cx2 + 8), min(rh, cy2 + 12)
                 oa = max(1, (ox2 - ox1) * (oy2 - oy1) - (cx2 - cx1) * (cy2 - cy1))
                 r_ring = float(max(0, int(sub_rp[oy1:oy2, ox1:ox2].sum()) - int(sub_rp[cy1:cy2, cx1:cx2].sum()))) / float(oa)
-                if gm_frac >= 0.44 and r_ring >= 0.22 and ri_frac <= 0.20:
+                ay1_c = max(0, cy1 - int((cy2 - cy1) * 1.15))
+                r_above_c = float(sub_rp[ay1_c:max(ay1_c + 3, cy1), cx1:cx2].mean())
+                if gm_frac >= 0.42 and (r_ring >= 0.14 or r_above_c >= 0.30) and ri_frac <= 0.22:
                     plate_props.append(clip_box([rx1 + cx1, ry1 + cy1, rx1 + cx2, ry1 + cy2], w, h))
+
+        # Also check directly BELOW upper red housing block when hazy silver Front Plate splits bottom of crimson mask (e.g. audit_24!):
+        by1_ext = max(0, ry2 - int(0.18 * rh))
+        by2_ext = min(h, ry2 + int(0.62 * rh))
+        bx1_ext = max(0, rx1 + int(0.04 * rw))
+        bx2_ext = min(w, rx2 - int(0.03 * rw))
+        if by2_ext > by1_ext + 14 and bx2_ext > bx1_ext + 24:
+            ext_gm = ((S[by1_ext:by2_ext, bx1_ext:bx2_ext] < 70) & (V[by1_ext:by2_ext, bx1_ext:bx2_ext] > 42) & (V[by1_ext:by2_ext, bx1_ext:bx2_ext] < 242) & (~rmask[by1_ext:by2_ext, bx1_ext:bx2_ext])).astype(np.uint8) * 255
+            ext_gm = cv2.morphologyEx(cv2.morphologyEx(ext_gm, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), cv2.MORPH_CLOSE, np.ones((9, 13), np.uint8))
+            nl_e, _, st_e, _ = cv2.connectedComponentsWithStats(ext_gm)
+            for ei in range(1, nl_e):
+                epx, epy, epw, eph, earea = st_e[ei]
+                if epw >= int(0.38 * rw) and eph >= 12 and (0.75 <= (epw / float(max(1, eph))) <= 3.65):
+                    p_below = clip_box([bx1_ext + epx, by1_ext + epy, bx1_ext + epx + epw, by1_ext + epy + eph], w, h)
+                    plate_props.append(p_below)
+                    red_proposals.append(clip_box([min(rx1, p_below[0]), ry1, max(rx2, p_below[2]), max(ry2, p_below[3] + 8)], w, h))
 
     # Standalone Full-Frame Macro / 45-Deg Rotated Front Plate Proposer (also synthesizes parent macro red housing!):
     if np.count_nonzero(rmask_pack) >= int(0.03 * w * h):
@@ -652,17 +693,22 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
     b_ch = img_bgr[:, :, 0].astype(np.int16)
     r_ch = img_bgr[:, :, 2].astype(np.int16)
 
+    skin_m = compute_skin_mask(img_bgr)
+    skin_dil = cv2.dilate((skin_m.astype(np.uint8)) * 255, np.ones((5, 5), np.uint8)) > 0
+    is_beige_wood = ((r_ch - b_ch) >= 11) & (S >= 18)
+
     ymask_dil = cv2.dilate(compute_yellow_sticker_mask(hsv, bgr=img_bgr, soft=True), np.ones((9, 9), np.uint8))
     rmask_dil = cv2.dilate((((H <= 13) | (H >= 164)) & (S >= 45) & (V >= 30)).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
     gmask_dil = cv2.dilate(((H >= 45) & (H <= 95) & (S >= 35)).astype(np.uint8) * 255, np.ones((13, 13), np.uint8))
 
     bh_ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
-    ink = ((bh_ink > 14) & (S < 85) & (ymask_dil == 0)).astype(np.uint8) * 255
+    ink = ((bh_ink > 13) & (S < 82) & (~skin_dil) & (ymask_dil == 0) & (rmask_dil == 0)).astype(np.uint8) * 255
 
     for paper_cond in [
-        (S < 40) & (V > 165) & ((b_ch - r_ch) >= -14),
-        (S < 44) & (V > 158) & ((b_ch - r_ch) >= -12),
-        (S < 78) & (V > 130) & ((b_ch - r_ch) >= 4),
+        (S < 40) & (V > 165) & ((b_ch - r_ch) >= -14) & (~skin_dil) & (ymask_dil == 0),
+        (S < 48) & (V > 122) & ((b_ch - r_ch) >= 2) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
+        (S < 46) & (V > 126) & ((b_ch - r_ch) >= -10) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0) & (rmask_dil == 0),
+        (S < 76) & (V > 118) & ((b_ch - r_ch) >= 4) & (~skin_dil) & (ymask_dil == 0) & (rmask_dil == 0),
     ]:
         paper = (paper_cond.astype(np.uint8)) * 255
         paper_closed = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
@@ -671,30 +717,39 @@ def _propose_manual_booklets(img_bgr, gray, hsv):
         nl, _, stats, _ = cv2.connectedComponentsWithStats(paper_closed)
         for i in range(1, nl):
             x, y, bw, bh, area = stats[i]
-            if bw < 28 or bh < 28 or area < 900 or area > int(0.82 * w * h):
+            if bw < 28 or bh < 28 or area < 850 or area > int(0.82 * w * h):
                 continue
             aspect = bw / float(bh)
             touches_v_edge = (y <= 4) or ((y + bh) >= (h - 4))
-            max_asp = 3.8 if touches_v_edge else 2.2
-            if 0.45 <= aspect <= max_asp:
+            max_asp = 3.8 if touches_v_edge else 2.65
+            if 0.36 <= aspect <= max_asp:
                 ink_inside = float((ink[y+3:max(y+4, y+bh-3), x+3:max(x+4, x+bw-3)] > 0).mean())
-                if ink_inside >= 0.015:
+                if ink_inside >= 0.011:
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
+                    px, py = int(bw * 0.05), int(bh * 0.05)
+                    proposals.append(clip_box([x - px, y - py, x + bw + px, y + bh + py], w, h))
 
-    # Tucked-Manual Printed-Ink Proposer (isolates folded 'Contents' / 'Operating instructions' booklets from touching white paddles!)
-    white_nb = cv2.dilate(((S < 50) & (V > 122)).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
-    p_ink = ((gray < 132) & (bh_ink > 20) & (S < 65) & (white_nb > 0) & (ymask_dil == 0) & (rmask_dil == 0) & (gmask_dil == 0)).astype(np.uint8) * 255
-    for kw, kh in [(max(13, int(25 * sf)), max(19, int(35 * sf))), (max(23, int(45 * sf)), max(13, int(25 * sf)))]:
+    # Diagonal / Front-Cover / Tucked-Manual Printed-Ink & Valve-Graphic Proposer:
+    # Isolates WIKA logo + valve diagram + 'Contents' booklets even when tilted 35-45 deg in hand or inside a frosty bag!
+    white_nb = cv2.dilate(((S < 54) & (V > 116) & (~skin_dil) & (~is_beige_wood)).astype(np.uint8) * 255, np.ones((9, 9), np.uint8))
+    p_ink = ((gray < 146) & (bh_ink > 15) & (S < 68) & (white_nb > 0) & (~skin_dil) & (ymask_dil == 0) & (rmask_dil == 0) & (gmask_dil == 0)).astype(np.uint8) * 255
+    for kw, kh in [
+        (max(13, int(25 * sf)), max(19, int(35 * sf))),
+        (max(23, int(45 * sf)), max(13, int(25 * sf))),
+        (max(25, int(48 * sf)), max(25, int(48 * sf))),
+    ]:
         grp = cv2.morphologyEx(p_ink, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (kw, kh)))
         nl_t, _, st_t, _ = cv2.connectedComponentsWithStats(grp)
         for i in range(1, nl_t):
             x, y, bw, bh_c, a = st_t[i]
-            if max(bw, bh_c) >= int(52 * sf) and min(bw, bh_c) >= int(24 * sf) and a >= int(800 * sf * sf):
+            if max(bw, bh_c) >= int(48 * sf) and min(bw, bh_c) >= int(22 * sf) and a >= int(680 * sf * sf):
                 asp = bw / float(max(1, bh_c))
-                if 0.32 <= asp <= 3.6:
-                    px, py = int(bw * 0.14), int(bh_c * 0.16)
+                if 0.30 <= asp <= 3.6:
+                    px, py = int(bw * 0.16), int(bh_c * 0.18)
                     proposals.append(clip_box([x - px, y - py, x + bw + px, y + bh_c + py], w, h))
-                    # When right-hand header ('EN | Operating instructions') peeks out on packed top view, also propose leftward sheet span!
+                    # Expand symmetrically to capture full white paper margin around front-cover valve illustration!
+                    px2, py2 = int(bw * 0.34), int(bh_c * 0.32)
+                    proposals.append(clip_box([x - px2, y - py2, x + bw + px2, y + bh_c + py2], w, h))
                     if asp < 1.1 and x > int(0.45 * w) and y < int(0.45 * h):
                         proposals.append(clip_box([x - int(bw * 2.4), y - py, x + bw + px, y + bh_c + py], w, h))
 
@@ -905,8 +960,8 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
     if include_grid:
         props.extend(_propose_multiscale_windows(scan_img))
 
-    dedup_thr = 0.85 if include_grid else 0.72
-    max_k = 175 if include_grid else (64 if active_stage in (1, 2, 3, 4) else 108)
+    dedup_thr = 0.85 if include_grid else (0.66 if active_stage in (1, 2, 3, 4) else 0.70)
+    max_k = 175 if include_grid else (32 if active_stage in (1, 2, 3, 4) else 88)
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -1012,8 +1067,10 @@ def predict_semantic_grid(img_bgr, model_bundle, grid_n=24):
 
 def extract_gt_object_pixel_mask(roi_bgr, class_id):
     """
-    Computes an accurate foreground binary pixel segmentation mask (uint8 0/255) inside an object ROI.
-    Used both for pixel-level semantic model training AND live contour-polygon instance mask extraction!
+    Computes a true object-hugging foreground binary pixel segmentation mask (uint8 0/255) inside an object ROI:
+      - Carves out human hand/thumb/fingers gripping any part
+      - Traces rotated pouch geometry (yellow sticker / white card + red zipper) without grabbing wood desk corners
+      - Traces 35-45 deg diagonal WIKA Manual sheet edges via ink-seeded adaptive Lab paper segmentation
     """
     rh, rw = roi_bgr.shape[:2]
     if rh < 8 or rw < 8:
@@ -1025,64 +1082,133 @@ def extract_gt_object_pixel_mask(roi_bgr, class_id):
     hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
     lab = cv2.cvtColor(sub, cv2.COLOR_BGR2LAB)
     S, V = hsv[:, :, 1], hsv[:, :, 2]
+    b_c = sub[:, :, 0].astype(np.int16)
+    r_c = sub[:, :, 2].astype(np.int16)
 
-    if class_id == 0:  # Fire Sprinkler Flow Detector (crimson housing + attached conduit/front plate)
+    skin_raw = (compute_skin_mask(sub).astype(np.uint8)) * 255
+    skin_clean = cv2.morphologyEx(skin_raw, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    skin_clean = cv2.morphologyEx(skin_clean, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+
+    if class_id == 0:  # Fire Sprinkler Flow Detector (crimson housing + attached conduit/front plate, minus fingers!)
         r_m = (
             (compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="standard") > 0)
             | (compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="packed_shadow") > 0)
             | (compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="webcam_haze") > 0)
         ).astype(np.uint8) * 255
-        r_m = cv2.morphologyEx(r_m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+        r_m = cv2.morphologyEx(r_m, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
         r_m = cv2.morphologyEx(r_m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        # Also include neutral gray top 'TESTED' conduit plate or silver front plate attached to the red housing!
-        r_dil = cv2.dilate(r_m, np.ones((19, 19), np.uint8))
-        conduit_or_plate = ((S < 68) & (V > 48) & (V < 238) & (r_dil > 0)).astype(np.uint8) * 255
-        mask = cv2.morphologyEx(np.maximum(r_m, conduit_or_plate), cv2.MORPH_CLOSE, np.ones((17, 17), np.uint8))
+        r_dil = cv2.dilate(r_m, np.ones((15, 15), np.uint8))
+        conduit_or_plate = ((S < 66) & (V > 48) & (V < 238) & (r_dil > 0) & (skin_clean == 0) & ((r_c - b_c) <= 14)).astype(np.uint8) * 255
+        mask = cv2.morphologyEx(np.maximum(r_m, conduit_or_plate), cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+        mask[skin_clean > 0] = 0
 
     elif class_id == 5:  # Metallic Silver Front Plate ('WIKA FSFD 4') — hugs rotated/3D tilted silver plate!
-        r_strict = (compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="packed_shadow") > 0)
+        r_strict = compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="packed_shadow") > 0
         bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
-        silver = (((S < 72) & (V > 38) & (V < 246) & (~r_strict)) | ((bh > 11) & (~r_strict))).astype(np.uint8) * 255
+        silver = (((S < 68) & (V > 38) & (V < 246) & (~r_strict) & ((r_c - b_c) <= 14)) | ((bh > 11) & (~r_strict))).astype(np.uint8) * 255
+        silver[skin_clean > 0] = 0
         silver = cv2.morphologyEx(silver, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        mask = cv2.morphologyEx(silver, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+        mask = cv2.morphologyEx(silver, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
     elif class_id == 2:  # Bare Metallic L-Shaped Allen Key (Without Cover)
         mask = extract_allen_foreground_mask(sub, gray, hsv)
+        mask[skin_clean > 0] = 0
         mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
 
-    elif class_id in (1, 3):  # Clear Ziplock Cover Pouch (With Allen Key or Empty Only Cover)
+    elif class_id in (1, 3):  # Clear Ziplock Cover Pouch (rotated pouch body anchored on sticker+zipper, carving out fingers!)
         ym = compute_yellow_sticker_mask(hsv, bgr=sub, soft=True)
+        ym = cv2.morphologyEx(ym, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         zm = compute_thin_red_zipper_mask(sub, hsv)
-        b_c, r_c = sub[:, :, 0].astype(np.int16), sub[:, :, 2].astype(np.int16)
-        wm = ((S < 56) & (V > 125) & (((b_c - r_c) >= 0) | (V > 170))).astype(np.uint8) * 255
-        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-        edges = ((np.sqrt(gx * gx + gy * gy) > 22.0) & (S < 95)).astype(np.uint8) * 255
-        seed = np.maximum.reduce([ym, zm, wm, edges])
-        mask = cv2.morphologyEx(seed, cv2.MORPH_CLOSE, np.ones((19, 19), np.uint8))
-        # Trim outer 3px border noise while preserving convex pouch body
-        cnts = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cnts = cnts[0] if len(cnts) == 2 else cnts[1]
-        if cnts:
-            big = max(cnts, key=cv2.contourArea)
-            if cv2.contourArea(big) >= 0.12 * work_w * work_h:
-                hull = cv2.convexHull(big)
-                mask = np.zeros_like(mask)
-                cv2.drawContours(mask, [hull], -1, 255, -1)
+        has_yellow = np.count_nonzero(ym) >= int(0.035 * work_w * work_h)
+        if has_yellow:
+            anchor = cv2.morphologyEx(ym, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        else:
+            wm = ((S < 46) & (V > 138) & (((b_c - r_c) >= 3) | (V > 182)) & (skin_clean == 0)).astype(np.uint8) * 255
+            anchor = cv2.morphologyEx(wm, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
 
-    elif class_id == 4:  # WIKA Manual Booklet / Folded Instruction Sheet
-        b_c, r_c = sub[:, :, 0].astype(np.int16), sub[:, :, 2].astype(np.int16)
+        pts_st = np.column_stack(np.where(anchor > 0))[:, ::-1].astype(np.float32)
+        pouch_geom = np.zeros((work_h, work_w), dtype=np.uint8)
+        if len(pts_st) >= 20:
+            (cx_s, cy_s), (rw_s, rh_s), ang_s = cv2.minAreaRect(pts_st)
+            anchor_z = np.maximum(anchor, cv2.dilate(zm, np.ones((3, 7), np.uint8)))
+            pts_az = np.column_stack(np.where(anchor_z > 0))[:, ::-1].astype(np.float32)
+            (cx_a, cy_a), (rw_a, rh_a), _ = cv2.minAreaRect(pts_az)
+            has_zip = np.count_nonzero(zm) >= max(12, int(0.004 * work_w * work_h))
+            if rw_s >= rh_s:
+                pw_g = min(work_w * 0.96, max(rw_s * 1.32, rw_a * 1.06))
+                ph_g = min(work_h * 0.96, max(rh_s * 1.85, rh_a * 1.12) if has_zip else rh_s * 1.75)
+            else:
+                pw_g = min(work_w * 0.96, max(rw_s * 1.85, rw_a * 1.12) if has_zip else rw_s * 1.75)
+                ph_g = min(work_h * 0.96, max(rh_s * 1.32, rh_a * 1.06))
+            box_pts = np.int32(cv2.boxPoints(((0.45 * cx_s + 0.55 * cx_a, 0.45 * cy_s + 0.55 * cy_a), (pw_g, ph_g), ang_s)))
+            cv2.fillPoly(pouch_geom, [box_pts], 255)
+
         bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
+        metal_rod = ((bh > 18) & (S < 62) & (skin_clean == 0) & ((r_c - b_c) <= 10)).astype(np.uint8) * 255
+        raw_pouch = np.maximum.reduce([anchor, pouch_geom, cv2.bitwise_and(metal_rod, cv2.dilate(pouch_geom, np.ones((7, 7), np.uint8)))])
+        raw_pouch = cv2.morphologyEx(raw_pouch, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        raw_pouch[(skin_clean > 0) & (ym == 0)] = 0
+        mask = cv2.morphologyEx(raw_pouch, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+    elif class_id == 4:  # WIKA Manual Booklet (ink-seeded adaptive Lab paper segmentation hugs 35-45 deg diagonal sheets!)
         ym_d = cv2.dilate(compute_yellow_sticker_mask(hsv, bgr=sub, soft=True), np.ones((5, 5), np.uint8))
         rm_d = cv2.dilate(compute_industrial_red_mask(sub, hsv=hsv, lab=lab, mode="packed_shadow"), np.ones((5, 5), np.uint8))
-        paper = (((S < 74) & (V > 118) & ((b_c - r_c) >= -12)) | ((bh > 13) & (S < 75))).astype(np.uint8) * 255
-        paper[(ym_d > 0) | (rm_d > 0)] = 0
-        mask = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((4, 4), np.uint8))
+        bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
+        ink_seed = ((bh > 14) & (S < 72) & (skin_clean == 0) & (ym_d == 0) & (rm_d == 0)).astype(np.uint8) * 255
+        ink_nb = cv2.dilate(ink_seed, np.ones((11, 11), np.uint8)) > 0
+
+        cand_paper = (S < 60) & (V > 108) & (skin_clean == 0) & (ym_d == 0) & (rm_d == 0)
+        seed_paper = cand_paper & ink_nb
+        B_lab = lab[:, :, 2].astype(np.float32)
+        A_lab = lab[:, :, 1].astype(np.float32)
+        L_lab = lab[:, :, 0].astype(np.float32)
+        if np.count_nonzero(seed_paper) >= 28:
+            med_b = float(np.median(B_lab[seed_paper]))
+            med_a = float(np.median(A_lab[seed_paper]))
+            med_l = float(np.median(L_lab[seed_paper]))
+            paper_match = (
+                cand_paper
+                & (B_lab <= med_b + 7.2)
+                & (np.abs(A_lab - med_a) <= 8.0)
+                & (L_lab >= max(100.0, med_l - 42.0))
+            )
+        else:
+            paper_match = cand_paper & ((b_c - r_c) >= -4)
+
+        paper = (paper_match.astype(np.uint8)) * 255
+        paper = cv2.morphologyEx(paper, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        paper = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+
+        cnts_p = cv2.findContours(paper, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cnts_p = cnts_p[0] if len(cnts_p) == 2 else cnts_p[1]
+        mask = np.zeros((work_h, work_w), dtype=np.uint8)
+        if cnts_p:
+            # Pick the paper sheet component anchored by printed ink (rejecting disconnected blank gray walls across desk seams!)
+            ink_dil_p = cv2.dilate(ink_seed, np.ones((13, 13), np.uint8)) > 0
+            scored_cnts = []
+            for cp in cnts_p:
+                area_cp = cv2.contourArea(cp)
+                if area_cp < 0.02 * work_w * work_h:
+                    continue
+                cm = np.zeros((work_h, work_w), dtype=np.uint8)
+                cv2.drawContours(cm, [cp], -1, 255, -1)
+                ink_hits = int(np.count_nonzero((cm > 0) & ink_dil_p))
+                scored_cnts.append((ink_hits, area_cp, cp, cm))
+            if scored_cnts:
+                scored_cnts.sort(key=lambda t: (t[0] > 12, t[0] * 4.0 + t[1]), reverse=True)
+                best_ink, best_area_p, big_p, big_cm = scored_cnts[0]
+                near_big = cv2.dilate(big_cm, np.ones((19, 19), np.uint8)) > 0
+                keep_pts = [big_p]
+                for ih, acp, cp, cm in scored_cnts[1:]:
+                    if ih >= max(8, int(0.08 * best_ink)) and acp >= 0.12 * best_area_p and np.any((cm > 0) & near_big):
+                        keep_pts.append(cp)
+                hull_p = cv2.convexHull(np.vstack(keep_pts))
+                cv2.drawContours(mask, [hull_p], -1, 255, -1)
+                mask[skin_clean > 0] = 0
+                mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     else:
         mask = np.full((work_h, work_w), 255, dtype=np.uint8)
 
-    # Keep primary connected foreground contour(s) and fallback gracefully if too sparse
     cnts = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cnts = cnts[0] if len(cnts) == 2 else cnts[1]
     clean = np.zeros((work_h, work_w), dtype=np.uint8)
@@ -1091,13 +1217,10 @@ def extract_gt_object_pixel_mask(roi_bgr, class_id):
         max_a = max(areas)
         if max_a >= 0.03 * work_w * work_h:
             for c, a in zip(cnts, areas):
-                if a >= 0.18 * max_a:
-                    if class_id in (0, 5):
-                        # Smooth molded/plate hull while hugging true 3D/rotated angle!
+                if a >= 0.20 * max_a:
+                    if class_id == 5:
                         hull = cv2.convexHull(c)
-                        if class_id == 5 and a / max(1.0, cv2.contourArea(hull)) >= 0.72:
-                            cv2.drawContours(clean, [hull], -1, 255, -1)
-                        elif class_id == 0 and a / max(1.0, cv2.contourArea(hull)) >= 0.68:
+                        if a / max(1.0, cv2.contourArea(hull)) >= 0.72:
                             cv2.drawContours(clean, [hull], -1, 255, -1)
                         else:
                             cv2.drawContours(clean, [c], -1, 255, -1)
@@ -1105,7 +1228,6 @@ def extract_gt_object_pixel_mask(roi_bgr, class_id):
                         cv2.drawContours(clean, [c], -1, 255, -1)
 
     if np.count_nonzero(clean) < int(0.05 * work_w * work_h):
-        # Safe soft elliptical/rounded fallback inside ROI
         clean = np.zeros((work_h, work_w), dtype=np.uint8)
         pad_x, pad_y = max(2, int(0.05 * work_w)), max(2, int(0.05 * work_h))
         cv2.rectangle(clean, (pad_x, pad_y), (work_w - pad_x, work_h - pad_y), 255, -1)
@@ -1151,15 +1273,14 @@ def extract_instance_segmentation_polygon(img_bgr, bbox, class_id, sem_grid=None
         poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
         return poly, [int(0.5 * (x1 + x2)), int(0.5 * (y1 + y2))], round(float(rw * rh) * 100.0 / max(1, w_img * h_img), 2), sem_score
 
-    # Merge multi-part contours (e.g. L-arm + short bend or split glare plate) if close, else pick primary contour
     cnts_sorted = sorted(cnts, key=cv2.contourArea, reverse=True)
     main_cnt = cnts_sorted[0]
-    if len(cnts_sorted) > 1 and cv2.contourArea(cnts_sorted[1]) >= 0.22 * cv2.contourArea(main_cnt):
+    if len(cnts_sorted) > 1 and cv2.contourArea(cnts_sorted[1]) >= 0.28 * cv2.contourArea(main_cnt) and class_id == 5:
         pts_all = np.vstack(cnts_sorted[:2])
-        main_cnt = cv2.convexHull(pts_all) if class_id in (0, 1, 3, 4, 5) else main_cnt
+        main_cnt = cv2.convexHull(pts_all)
 
     perim = max(1.0, cv2.arcLength(main_cnt, True))
-    eps_factor = 0.012 if class_id == 2 else (0.018 if class_id == 5 else 0.015)
+    eps_factor = 0.008 if class_id in (0, 1, 3, 4) else (0.010 if class_id == 2 else 0.013)
     approx = cv2.approxPolyDP(main_cnt, eps_factor * perim, True)
     if len(approx) < 4:
         rect = cv2.minAreaRect(main_cnt)
@@ -1209,8 +1330,8 @@ def render_segmentation_overlay(frame_bgr, detections, alpha=0.34):
             poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
         pts = np.array(poly, dtype=np.int32).reshape((-1, 1, 2))
         color, _ = palette.get(det["class_id"], ((200, 200, 200), (70, 70, 70)))
-        if det["class_id"] == 0 and det.get("plate_status") == "no_plate":
-            color = (40, 55, 245)  # Red defect mask when Front Plate is missing!
+        if det["class_id"] == 0 and det.get("plate_status") in ("no_plate", "show_plate"):
+            color = (40, 55, 245) if det.get("plate_status") == "no_plate" else (25, 145, 255)
         cv2.fillPoly(overlay, [pts], color)
 
     cv2.addWeighted(overlay, alpha, vis, 1.0 - alpha, 0, vis)
@@ -1224,6 +1345,8 @@ def render_segmentation_overlay(frame_bgr, detections, alpha=0.34):
         color, bg = palette.get(det["class_id"], ((200, 200, 200), (70, 70, 70)))
         if det["class_id"] == 0 and det.get("plate_status") == "no_plate":
             color, bg = ((40, 55, 245), (20, 28, 175))
+        elif det["class_id"] == 0 and det.get("plate_status") == "show_plate":
+            color, bg = ((25, 145, 255), (12, 85, 175))
 
         cv2.polylines(vis, [pts], isClosed=True, color=color, thickness=thick, lineType=cv2.LINE_AA)
         for vx, vy in poly[::max(1, len(poly) // 8)]:
@@ -1386,7 +1509,7 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
       - Adds 4 dedicated metallic silver Front Plate ('WIKA FSFD 4') features (achromatic gray core,
         crimson red outer rim border, silver rivet specular peaks, fine engraved plate typography).
     """
-    p = cv2.resize(roi_bgr, (96, 96), interpolation=cv2.INTER_AREA)
+    p = roi_bgr.copy() if (roi_bgr.shape[0] == 96 and roi_bgr.shape[1] == 96) else cv2.resize(roi_bgr, (96, 96), interpolation=cv2.INTER_AREA)
     hsv0 = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
     thin_r0 = compute_thin_red_zipper_mask(p, hsv0) > 0
 
@@ -1441,6 +1564,8 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
         card_dark_bar = float((vals < (p75 - 24.0)).mean())
 
     sticker_dil = cv2.dilate(np.maximum(ymask, w_closed), np.ones((7, 7), np.uint8))
+    skin_p96 = cv2.dilate((compute_skin_mask(p).astype(np.uint8)) * 255, np.ones((9, 9), np.uint8)) > 0
+    thin_r_dil = cv2.dilate(thin_r, np.ones((5, 5), np.uint8)) > 0
 
     rh = np.maximum.reduce([
         np.abs(cv2.filter2D(g, cv2.CV_32F, _K_BAR_H)),
@@ -1451,36 +1576,39 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
     bh_m = cv2.morphologyEx(g_u8, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
     th_m = cv2.morphologyEx(g_u8, cv2.MORPH_TOPHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
 
-    valid = (sticker_dil == 0) & (S < 82)
+    # Strictly mask out human fingers/skin & red zipper so hand-held empty covers NEVER produce false Allen-key bar scores!
+    valid = (sticker_dil == 0) & (~skin_p96) & (~thin_r_dil) & (S < 78)
     valid[:20, :] = False
     valid[93:, :] = False
-    valid[:, :3] = False
-    valid[:, 93:] = False
-    valid[:42, 35:61] = False
+    valid[:, :4] = False
+    valid[:, 92:] = False
+    valid[:40, 35:61] = False
 
-    ref_zone = (sticker_dil == 0) & (S < 82)
+    ref_zone = (sticker_dil == 0) & (~skin_p96) & (~thin_r_dil) & (S < 78)
     ref_zone[:18, :] = False
-    ref_zone[36:, :] = False
+    ref_zone[38:, :] = False
     ref_zone[:, 34:62] = False
     ref_zone[:, :5] = False
     ref_zone[:, 91:] = False
 
     n_ref = np.count_nonzero(ref_zone)
-    ref_rh = float(np.percentile(rh[ref_zone], 90)) if n_ref > 25 else 4.5
-    ref_rv = float(np.percentile(rv[ref_zone], 90)) if n_ref > 25 else 4.5
-    ref_bh = float(np.percentile(bh_m[ref_zone], 90)) if n_ref > 25 else 10.0
+    ref_rh = float(np.percentile(rh[ref_zone], 90)) if n_ref > 20 else 4.5
+    ref_rv = float(np.percentile(rv[ref_zone], 90)) if n_ref > 20 else 4.5
+    ref_bh = float(np.percentile(bh_m[ref_zone], 90)) if n_ref > 20 else 10.0
 
     bot_zone = valid.copy()
-    bot_zone[:54, :] = False
+    bot_zone[:52, :] = False
     n_bot = np.count_nonzero(bot_zone)
-    bot_rh = float(np.percentile(rh[bot_zone], 95)) if n_bot > 25 else 0.0
-    bot_bh = float(np.percentile(bh_m[bot_zone], 94)) if n_bot > 25 else 0.0
-    bot_th = float(np.percentile(th_m[valid], 96)) if np.count_nonzero(valid) > 25 else 0.0
+    n_val = np.count_nonzero(valid)
+    bot_rh = float(np.percentile(rh[bot_zone], 95)) if n_bot > 20 else 0.0
+    bot_bh = float(np.percentile(bh_m[bot_zone], 95)) if n_bot > 20 else 0.0
+    all_bh = float(np.percentile(bh_m[valid], 96)) if n_val > 25 else 0.0
+    bot_th = float(np.percentile(th_m[valid], 96)) if n_val > 25 else 0.0
 
     bot_rh_excess = (bot_rh - ref_rh) / 32.0
-    bot_bh_excess = (bot_bh - ref_bh) / 40.0
+    bot_bh_excess = max(bot_bh - ref_bh, 0.72 * (all_bh - ref_bh)) / 40.0
 
-    hbar_px = ((rh > max(8.5, ref_rh * 1.35)) & valid).astype(np.uint8) * 255
+    hbar_px = ((rh > max(8.5, ref_rh * 1.38)) & valid).astype(np.uint8) * 255
     hbar_px = cv2.morphologyEx(hbar_px, cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
     nl_h, _, st_h, _ = cv2.connectedComponentsWithStats(hbar_px)
     max_w_bar = max([st_h[i][2] / 96.0 for i in range(1, nl_h) if st_h[i][4] >= 14], default=0.0)
@@ -1493,10 +1621,11 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
     max_h_arm = max([st_v[i][3] / 96.0 for i in range(1, nl_v) if st_v[i][4] >= 12], default=0.0)
 
     allen_in_pouch_score = float(
-        max(0.0, bot_rh_excess) * 1.4
-        + max_w_bar * 0.9
-        + (0.85 if card_contrast > 0.65 else 0.0)
-        + 0.35 * max_h_arm
+        max(0.0, bot_rh_excess) * 1.25
+        + max(0.0, bot_bh_excess) * 0.65
+        + max_w_bar * 0.90
+        + (0.85 if card_contrast > 0.60 else 0.0)
+        + 0.30 * max_h_arm
     )
 
     # 4 Dedicated Silver Metallic Front Plate ('WIKA FSFD 4') Features (indices 412..415)
@@ -1544,7 +1673,8 @@ def extract_roi_features(roi_bgr):
     log_aspect = math.log(max(1e-3, aspect_wh))
     max_aspect = max(aspect_wh, 1.0 / max(1e-3, aspect_wh))
 
-    patch = cv2.resize(roi_bgr, (64, 64), interpolation=cv2.INTER_AREA)
+    p96 = roi_bgr if (h_orig == 96 and w_orig == 96) else cv2.resize(roi_bgr, (96, 96), interpolation=cv2.INTER_AREA)
+    patch = cv2.resize(p96, (64, 64), interpolation=cv2.INTER_LINEAR)
     gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     lab = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB)
@@ -1650,7 +1780,7 @@ def extract_roi_features(roi_bgr):
     fg_mask_64 = extract_allen_foreground_mask(patch, gray, hsv)
     topo_vec, canon_32 = compute_contour_topology_features(fg_mask_64, V)
     canon_hog_vec = compute_hog_32(canon_32)
-    pouch_plate_vec = compute_pouch_and_plate_features(roi_bgr, gray, hsv)
+    pouch_plate_vec = compute_pouch_and_plate_features(p96, gray, hsv)
 
     return np.concatenate([hog_vec, hist_vec, geom_vec, topo_vec, canon_hog_vec, pouch_plate_vec])  # 416-D
 
@@ -1677,8 +1807,12 @@ def detect_objects_in_image(
       - Class 5: Front Plate
     """
     h_img, w_img = img_bgr.shape[:2]
-    sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=12)
+    # Run ultra-fast stage proposals first; invoke dense pixel_seg_model grid when full-scene or fallback needed (<65ms live latency!)
+    sem_grid = None if active_stage in (1, 2, 3, 4) else predict_semantic_grid(img_bgr, model_bundle, grid_n=10)
     proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
+    if not proposals and model_bundle.get("pixel_seg_model") is not None:
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=8)
+        proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
     if not proposals:
         return [], 0
 
@@ -1761,7 +1895,7 @@ def detect_objects_in_image(
             )
             if (
                 has_valid_red
-                and (skin_total <= 0.16 or red_strict_total >= 0.085 or packed_red_frac >= 0.25)
+                and (skin_total <= 0.16 or red_strict_total >= 0.085)
                 and purple_frac <= 0.18
                 and (0.32 <= aspect <= 2.5)
             ):
@@ -1779,25 +1913,37 @@ def detect_objects_in_image(
         elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
             roi_p48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
             dark_bezel_frac = float((cv2.cvtColor(roi_p48, cv2.COLOR_BGR2HSV)[:, :, 2] < 42).mean())
-            has_cover_cue = ((pouch_yellow >= 0.06) or (pouch_sticker >= 0.075)) and (dark_bezel_frac <= 0.45)
+            has_cover_cue = ((pouch_yellow >= 0.055) or (pouch_sticker >= 0.072)) and (dark_bezel_frac <= 0.45)
             if has_cover_cue and red_total <= 0.25 and (0.42 <= aspect <= 2.45):
+                bot_bh_excess = float(fv[409])
+                max_h_arm = float(fv[408])
                 is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
                 has_allen_bar = (
-                    (bot_rh_excess >= 0.095 and max_w_bar >= 0.14)
-                    or (max_w_bar >= 0.23)
-                    or (card_contrast >= 0.58 and card_dark_bar >= 0.045)
-                    or (allen_pouch_score >= 0.36)
-                    or (cid == 1 and conf >= 0.90 and bot_rh_excess >= 0.065 and allen_pouch_score >= 0.28)
-                    or (is_edge_clipped and bot_rh_excess >= 0.06 and allen_pouch_score >= 0.27)
+                    (bot_rh_excess >= 0.10 and max_w_bar >= 0.12)
+                    or (bot_bh_excess >= 0.16 and (max_w_bar >= 0.07 or max_h_arm >= 0.12 or bot_rh_excess >= 0.08))
+                    or (max_w_bar >= 0.22)
+                    or (card_contrast >= 0.52 and card_dark_bar >= 0.040)
+                    or (allen_pouch_score >= 0.34)
+                    or (is_edge_clipped and bot_bh_excess >= 0.12 and allen_pouch_score >= 0.24)
                 )
-                if float(p[1]) >= 0.80 and float(p[1]) > float(p[3]) * 3.0:
+                # Empty Pouch Physical Guard: if non-skin interior has ZERO metallic rod/bar contrast, NEVER pass as Class 1!
+                clearly_empty_interior = (
+                    (not has_allen_bar)
+                    and (bot_bh_excess <= 0.085)
+                    and (bot_rh_excess <= 0.095)
+                    and (max_w_bar <= 0.085)
+                    and (card_contrast < 0.44)
+                    and (skin_total >= 0.06 or float(p[3]) >= 0.08)
+                )
+                if clearly_empty_interior or (float(p[3]) >= 0.58 and float(p[3]) > float(p[1]) * 1.35):
+                    win_cid = 3
+                    win_conf = max(0.82, float(p[3]) + 0.75 * float(p[1])) if clearly_empty_interior else float(p[3])
+                elif has_allen_bar and float(p[1]) >= 0.22:
+                    win_cid, win_conf = 1, max(0.78, float(p[1]) + 0.5 * float(p[3]))
+                elif float(p[1]) >= 0.84 and float(p[1]) > float(p[3]) * 3.5 and (bot_bh_excess >= 0.085 or allen_pouch_score >= 0.18):
                     win_cid, win_conf = 1, float(p[1])
-                elif float(p[3]) >= 0.68 and float(p[3]) > float(p[1]) * 2.0:
-                    win_cid, win_conf = 3, float(p[3])
-                elif has_allen_bar and float(p[1]) >= 0.20:
-                    win_cid, win_conf = 1, max(0.76, float(p[1]) + 0.5 * float(p[3]))
-                elif not has_allen_bar and float(p[3]) >= 0.20:
-                    win_cid, win_conf = 3, max(0.75, float(p[3]) + 0.5 * float(p[1]))
+                elif not has_allen_bar and (float(p[3]) + float(p[1])) >= 0.72:
+                    win_cid, win_conf = 3, max(0.76, float(p[3]) + 0.6 * float(p[1]))
                 else:
                     continue
 
@@ -1834,24 +1980,33 @@ def detect_objects_in_image(
                     "bbox": box,
                 })
 
-        # Class 4: WIKA Manual Booklet (loose on desk OR folded/tucked inside hazy packed shipping bag!)
-        elif cid == 4 and conf >= (conf_thresh_man * 0.66 if paper_total >= 0.42 and ink_inner >= 0.05 else conf_thresh_man):
-            y_lim = 0.36 if conf >= 0.62 else 0.16
-            z_lim = 0.82 if conf >= 0.80 else (0.68 if conf >= 0.62 else 0.30)
-            has_print_texture = (ink_inner >= 0.013) or (conf >= 0.84 and float(fv[343]) >= 0.055)
+        # Class 4: WIKA Manual Booklet (diagonal front cover, Contents back cover, or folded/tucked inside packed shipping bag!)
+        elif cid == 4 and conf >= (conf_thresh_man * 0.85 if paper_total >= 0.40 and ink_inner >= 0.045 else conf_thresh_man):
+            m_conf = conf
+            y_lim = 0.36 if m_conf >= 0.62 else 0.16
+            z_lim = 0.82 if m_conf >= 0.80 else (0.68 if m_conf >= 0.62 else 0.30)
+            has_print_texture = (ink_inner >= 0.013) or (m_conf >= 0.84 and float(fv[343]) >= 0.055)
+            touches_corner = (box[0] <= 4 or box[2] >= w_img - 4) and (box[1] <= 4 or box[3] >= h_img - 4)
+            is_tiny_cuff = touches_corner and ((w_box * h_box) < 0.036 * w_img * h_img)
+            # On bright white studio/tabletop scenes, reject tiny peripheral table strips whose outer border is pure white and lack dual-half booklet text
+            ink_top_h = float(fv[331])
+            ink_bot_h = float(fv[332])
+            is_white_table_bleed = (pouch_white >= 0.55 and (w_box * h_box) < 0.032 * w_img * h_img and min(ink_top_h, ink_bot_h) < 0.012)
             if (
-                red_total <= 0.15
+                not is_tiny_cuff
+                and not is_white_table_bleed
+                and red_total <= 0.15
                 and yellow_total <= y_lim
                 and zip_span <= z_lim
                 and (paper_inner >= 0.18 or paper_total >= 0.20)
                 and has_print_texture
-                and (0.32 <= aspect <= 3.8)
+                and (0.30 <= aspect <= 3.8)
             ):
                 raw_dets.append({
                     "class_id": 4,
                     "class_name": CLASS_NAMES[4],
                     "short_label": SHORT_LABELS[4],
-                    "confidence": conf,
+                    "confidence": m_conf,
                     "bbox": box,
                 })
 
@@ -2034,6 +2189,11 @@ def detect_objects_in_image(
             f["plate_status"] = "no_plate"
             f["short_label"] = "Flow Detector (No Plate)"
             f["class_name"] = "Fire Sprinkler Flow Detector (No Front Plate)"
+        elif active_stage == 4:
+            # In Stage 4 (Front Plate Check), clearly indicate when back/side is shown so employee turns to show silver Front Plate!
+            f["plate_status"] = "show_plate"
+            f["short_label"] = "Flow Detector (Turn to Front Plate)"
+            f["class_name"] = "Fire Sprinkler Flow Detector (Show Front Plate)"
         else:
             f["plate_status"] = "side_or_packed"
             f["short_label"] = "Flow Detector"
@@ -2047,6 +2207,55 @@ def detect_objects_in_image(
         final_out = [d for d in final_out if d["class_id"] == 4]
     elif active_stage == 4:
         final_out = [d for d in final_out if d["class_id"] in (0, 5)]
+
+    # Fuse sub-fragments belonging to the SAME physical WIKA Manual sheet (e.g., WIKA header + valve graphic + bottom text on diagonal manuals!)
+    man_dets = [d for d in final_out if d["class_id"] == 4]
+    if len(man_dets) >= 1:
+        other_dets = [d for d in final_out if d["class_id"] != 4]
+        merged_mans = []
+        used_m = [False] * len(man_dets)
+        max_gap = int(0.085 * max(w_img, h_img))
+        for i in range(len(man_dets)):
+            if used_m[i]:
+                continue
+            bx = list(man_dets[i]["bbox"])
+            best_c = float(man_dets[i]["confidence"])
+            used_m[i] = True
+            changed = True
+            while changed:
+                changed = False
+                for j in range(len(man_dets)):
+                    if used_m[j]:
+                        continue
+                    b2 = man_dets[j]["bbox"]
+                    gx = max(0, max(bx[0], b2[0]) - min(bx[2], b2[2]))
+                    gy = max(0, max(bx[1], b2[1]) - min(bx[3], b2[3]))
+                    if gx <= max_gap and gy <= max_gap:
+                        mx = int(0.5 * (0.5 * (bx[0] + bx[2]) + 0.5 * (b2[0] + b2[2])))
+                        my = int(0.5 * (0.5 * (bx[1] + bx[3]) + 0.5 * (b2[1] + b2[3])))
+                        patch_mid = img_bgr[max(0, my - 8):min(h_img, my + 9), max(0, mx - 8):min(w_img, mx + 9)]
+                        if patch_mid.size > 0:
+                            hsv_mid = cv2.cvtColor(patch_mid, cv2.COLOR_BGR2HSV)
+                            if float(((hsv_mid[:, :, 1] < 65) & (hsv_mid[:, :, 2] > 100)).mean()) >= 0.25:
+                                bx = [min(bx[0], b2[0]), min(bx[1], b2[1]), max(bx[2], b2[2]), max(bx[3], b2[3])]
+                                best_c = max(best_c, float(man_dets[j]["confidence"]))
+                                used_m[j] = True
+                                changed = True
+            # Pad slightly around printed graphic cluster so ink-seeded adaptive Lab mask captures all 4 diagonal paper corners!
+            mw_u, mh_u = bx[2] - bx[0], bx[3] - bx[1]
+            if (mw_u * mh_u) < 0.28 * w_img * h_img:
+                px_m, py_m = int(0.16 * mw_u), int(0.16 * mh_u)
+                bx = clip_box([bx[0] - px_m, bx[1] - py_m, bx[2] + px_m, bx[3] + py_m], w_img, h_img)
+            merged_mans.append({
+                "class_id": 4,
+                "class_name": CLASS_NAMES[4],
+                "short_label": SHORT_LABELS[4],
+                "confidence": best_c,
+                "bbox": bx,
+            })
+        if active_stage == 3 and len(merged_mans) > 1:
+            merged_mans = sorted(merged_mans, key=lambda d: (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]), reverse=True)[:1]
+        final_out = other_dets + merged_mans
 
     # Extract true pixel-level segmentation polygon contour, mask centroid, and area coverage for every segmented object!
     for d in final_out:

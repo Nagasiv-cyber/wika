@@ -1036,9 +1036,12 @@ function drawFastBoxes(videoEl, detections, inferMs, qc) {
   const ordered = [...detections].sort((a, b) => (a.class_id === 5 ? 1 : 0) - (b.class_id === 5 ? 1 : 0));
   ordered.forEach((d) => {
     const isNoPlate = (d.class_id === 0 && d.plate_status === 'no_plate');
+    const isShowPlate = (d.class_id === 0 && d.plate_status === 'show_plate');
     const pal = isNoPlate
       ? { stroke: '#ef4444', fill: 'rgba(239, 68, 68, 0.36)', bg: '#991b1b' }
-      : (COLORS[d.class_id] || COLORS[0]);
+      : (isShowPlate
+          ? { stroke: '#f97316', fill: 'rgba(249, 115, 22, 0.34)', bg: '#9a3412' }
+          : (COLORS[d.class_id] || COLORS[0]));
 
     const poly = (d.polygon && d.polygon.length >= 3)
       ? d.polygon
