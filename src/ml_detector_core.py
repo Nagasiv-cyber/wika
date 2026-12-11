@@ -125,7 +125,7 @@ def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
                 key_hints.append({"cid": wika_cid, "conf": cf, "pts": pts_f})
             if wika_cid not in stage_allowed:
                 continue
-            if cf < (0.16 if wika_cid in (2, 4) else 0.24):
+            if cf < (0.42 if wika_cid == 4 else (0.18 if wika_cid == 2 else 0.25)):
                 continue
             raw_items.append({"cid": wika_cid, "conf": cf, "pts": pts_f})
 
@@ -316,7 +316,7 @@ def class_aware_nms(detections, iou_thresh=0.35, containment_thresh=0.68):
                 [d for d in detections if d["class_id"] == 4],
                 key=lambda d: (
                     1 if d["confidence"] >= 0.88 else 0,
-                    1 if (0.045 * est_img_a <= (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]) <= 0.48 * est_img_a) else 0,
+                    1 if (0.040 * est_img_a <= (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]) <= 0.88 * est_img_a) else 0,
                     (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]),
                     d["confidence"],
                 ),
@@ -1192,13 +1192,14 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
         props.extend(_propose_bare_allen_keys(scan_img, gray, hsv, lab))
         target_sem_cids = [0, 1, 2, 3, 4, 5]
 
-    # Add direct learned Semantic Pixel-Segmentation Mask region contours!
+    # Add direct learned Fine-Grain Semantic Pixel-Segmentation Mask region contours (3x thresholds break manual off paddle!):
     if sem_grid is not None:
+        thrs = (0.36, 0.54, 0.68) if active_stage == 3 else (0.38, 0.56)
         for scid in target_sem_cids:
             pmap = cv2.resize(sem_grid[:, :, scid], (ws, hs), interpolation=cv2.INTER_LINEAR)
-            for thr in (0.38, 0.56):
+            for thr in thrs:
                 bm = (pmap >= thr).astype(np.uint8) * 255
-                bm = cv2.morphologyEx(bm, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+                bm = cv2.morphologyEx(bm, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
                 nl_s, _, st_s, _ = cv2.connectedComponentsWithStats(bm)
                 for i in range(1, nl_s):
                     sx, sy, sbw, sbh, sarea = st_s[i]
@@ -1225,13 +1226,13 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
 _GRID_YX_CACHE = {}
 
 
-def extract_dense_pixel_grid_features(img_bgr, grid_n=24):
+def extract_dense_pixel_grid_features(img_bgr, grid_n=32, feature_dim=42):
     """
-    Loop-free vectorized 36-D per-superpixel feature extractor on a 24x24 spatial grid (576 cells, <1.8 ms).
-    Powers the learned 7-Class Pixel-Level Semantic Segmenter (pixel_seg_model).
+    Loop-free vectorized 42-D per-superpixel feature extractor on a fine 32x32 spatial grid (1,024 cells, <4 ms; 18x18=324 cells live in ~2 ms).
+    Separates crisp printed dark typography ('dark_ink_m', 'horiz_bias') from specular plastic bag glares ('glare_m') & ribbed white paddles.
     """
     cell = 8
-    sz = grid_n * cell  # 192x192
+    sz = grid_n * cell
     im = cv2.resize(img_bgr, (sz, sz), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
@@ -1253,11 +1254,18 @@ def extract_dense_pixel_grid_features(img_bgr, grid_n=24):
     paper_m = ((S < 68) & (V > 132) & ((b_i16 - r_i16) >= -8)).astype(np.float32)
     silver_m = ((S < 70) & (V > 42) & (V < 242) & (r_std < 0.5)).astype(np.float32)
 
-    bh = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8)).astype(np.float32) / 255.0
-    th = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8)).astype(np.float32) / 255.0
+    bh_raw = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
+    th_raw = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8))
+    bh = bh_raw.astype(np.float32) / 255.0
+    th = th_raw.astype(np.float32) / 255.0
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     gmag = np.sqrt(gx * gx + gy * gy) / 255.0
+
+    # New v8.4 fine-grain anti-paddle & anti-plastic-glare channels:
+    dark_ink_m = ((bh_raw > 14) & (gray < 116) & (S < 66)).astype(np.float32)
+    glare_m = ((th_raw > 18) & (V > 180) & (S < 36)).astype(np.float32)
+    horiz_bias = np.clip((np.abs(gy) - np.abs(gx)) / 255.0, -1.0, 1.0)
 
     rg_diff = np.clip((r_i16 - g_i16).astype(np.float32) / 128.0, -1.0, 1.5)
     rb_diff = np.clip((r_i16 - b_i16).astype(np.float32) / 128.0, -1.0, 1.5)
@@ -1281,17 +1289,20 @@ def extract_dense_pixel_grid_features(img_bgr, grid_n=24):
         bh[:, :, None],                 # 1
         th[:, :, None],                 # 1
         gmag[:, :, None],               # 1
-    ], axis=2)  # 23 channels at 192x192
+        dark_ink_m[:, :, None],         # 1 (ch 23)
+        glare_m[:, :, None],            # 1 (ch 24)
+        horiz_bias[:, :, None],         # 1 (ch 25)
+    ], axis=2)  # 26 channels
 
     reshaped = stack.reshape(grid_n, cell, grid_n, cell, stack.shape[2])
-    cell_mean = reshaped.mean(axis=(1, 3))  # (24, 24, 23)
+    cell_mean = reshaped.mean(axis=(1, 3))
     gray_cells = (gray.astype(np.float32) / 255.0).reshape(grid_n, cell, grid_n, cell)
-    cell_std = gray_cells.std(axis=(1, 3))[:, :, None]  # (24, 24, 1)
+    cell_std = gray_cells.std(axis=(1, 3))[:, :, None]
 
-    # 3x3 spatial context (so each patch sees neighboring crimson housing, yellow sticker, red zipper, paper, silver):
-    ctx_src = cell_mean[:, :, [12, 13, 16, 18, 19, 20, 22]].astype(np.float32)  # 7 key semantic channels
-    ctx_3x3 = cv2.blur(ctx_src, (3, 3))  # (24, 24, 7)
-    ctx_5x5 = cv2.blur(cell_mean[:, :, [13, 16, 19]].astype(np.float32), (5, 5))  # (24, 24, 3)
+    # 3x3 & 5x5 spatial context (so each patch sees neighboring crimson housing, yellow sticker, dark ink, glare, paper):
+    ctx_src = cell_mean[:, :, [12, 13, 16, 18, 19, 20, 22]].astype(np.float32)
+    ctx_3x3 = cv2.blur(ctx_src, (3, 3))
+    ctx_5x5 = cv2.blur(cell_mean[:, :, [13, 16, 19]].astype(np.float32), (5, 5))
 
     if grid_n not in _GRID_YX_CACHE:
         yy, xx = np.meshgrid(
@@ -1299,18 +1310,23 @@ def extract_dense_pixel_grid_features(img_bgr, grid_n=24):
             np.linspace(0.0, 1.0, grid_n, dtype=np.float32),
             indexing="ij",
         )
-        _GRID_YX_CACHE[grid_n] = np.stack([yy, xx], axis=2)  # (24, 24, 2)
+        _GRID_YX_CACHE[grid_n] = np.stack([yy, xx], axis=2)
 
-    full_grid = np.concatenate([cell_mean, cell_std, ctx_3x3, ctx_5x5, _GRID_YX_CACHE[grid_n]], axis=2)  # 36-D
+    if feature_dim == 36:
+        full_grid = np.concatenate([cell_mean[:, :, :23], cell_std, ctx_3x3, ctx_5x5, _GRID_YX_CACHE[grid_n]], axis=2)
+    else:
+        ctx_fine_3x3 = cv2.blur(cell_mean[:, :, [23, 24, 25]].astype(np.float32), (3, 3))
+        full_grid = np.concatenate([cell_mean, cell_std, ctx_3x3, ctx_5x5, ctx_fine_3x3, _GRID_YX_CACHE[grid_n]], axis=2)  # 42-D
     return full_grid.reshape(-1, full_grid.shape[2]).astype(np.float32)
 
 
-def predict_semantic_grid(img_bgr, model_bundle, grid_n=24):
+def predict_semantic_grid(img_bgr, model_bundle, grid_n=18):
     pix_mdl = model_bundle.get("pixel_seg_model")
     if pix_mdl is None:
         return None
-    feats = extract_dense_pixel_grid_features(img_bgr, grid_n=grid_n)
-    probs = pix_mdl.predict_proba(feats)  # (576, 7)
+    f_dim = int(getattr(pix_mdl, "n_features_in_", model_bundle.get("pixel_feature_dim", 36)))
+    feats = extract_dense_pixel_grid_features(img_bgr, grid_n=grid_n, feature_dim=f_dim)
+    probs = pix_mdl.predict_proba(feats)
     return probs.reshape(grid_n, grid_n, -1).astype(np.float32)
 
 
@@ -1548,10 +1564,11 @@ def extract_instance_segmentation_polygon(img_bgr, bbox, class_id, sem_grid=None
             sub_sem = sem_grid[gy1:gy2, gx1:gx2, 1] + sem_grid[gy1:gy2, gx1:gx2, 3]
         sem_up = cv2.resize(sub_sem, (rw, rh), interpolation=cv2.INTER_LINEAR)
         sem_score = float(np.percentile(sem_up, 80))
-        # Refine pixel mask by intersecting weak outer noise with semantic foreground support
-        fused = ((pix_mask > 0) & ((sem_up >= 0.14) | (pix_mask > 0))).astype(np.uint8) * 255
-        if np.count_nonzero(fused) >= int(0.06 * rw * rh):
-            pix_mask = fused
+        # Refine pixel mask by carving away low-probability background cells (e.g. adjacent smooth white paddle / frosted bag rim!):
+        if class_id == 4 and float(sem_up.max()) >= 0.36:
+            fused = ((pix_mask > 0) & (sem_up >= 0.16)).astype(np.uint8) * 255
+            if np.count_nonzero(fused) >= int(0.14 * rw * rh):
+                pix_mask = cv2.morphologyEx(fused, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
 
     cnts = cv2.findContours(pix_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cnts = cnts[0] if len(cnts) == 2 else cnts[1]
@@ -2101,8 +2118,8 @@ def detect_objects_in_image(
         else []
     )
 
-    # Run ultra-fast stage proposals first; invoke dense pixel_seg_model grid when full-scene or fallback needed (<65ms live latency!)
-    sem_grid = None if active_stage in (1, 2, 3, 4) else predict_semantic_grid(img_bgr, model_bundle, grid_n=10)
+    # Run fine-grain 18x18 (324-cell) pixel_seg_model on Stage 3 AND full-scene mode to break manuals cleanly away from white paddles/saddles!
+    sem_grid = None if active_stage in (1, 2, 4) else predict_semantic_grid(img_bgr, model_bundle, grid_n=18)
     proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
     if la_preds:
         for lp in la_preds:
@@ -2111,7 +2128,7 @@ def detect_objects_in_image(
                 proposals.append(lb)
 
     if not proposals and model_bundle.get("pixel_seg_model") is not None:
-        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=8)
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=14)
         proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
     if not proposals:
         return [], 0
@@ -2375,8 +2392,26 @@ def detect_objects_in_image(
                 )
 
                 p90_v_m = float(np.percentile(v_m128, 90))
+                # Fine-grain 4x4 sub-cell printed-ink contrast vs blank frosted plastic glares / smooth white paddles / gray saddle ears:
+                p85_w_m = float(np.percentile(g_m128[10:118, 10:118][s_m128[10:118, 10:118] < 55], 85)) if np.any(s_m128[10:118, 10:118] < 55) else p90_v_m
+                strong_rel_ink = int(((g_m128[10:118, 10:118].astype(np.float32) < min(132.0, p85_w_m - 52.0)) & (bh5_m[10:118, 10:118] > 13) & (s_m128[10:118, 10:118] < 65) & non_pouch_128[10:118, 10:118] & on_white_sheet[10:118, 10:118]).sum())
+                box_area_frac = float(w_box * h_box) / float(max(1, w_img * h_img))
+                sem_p4_support = 1.0
+                if sem_grid is not None:
+                    gh_m, gw_m = sem_grid.shape[:2]
+                    gy1_m = max(0, min(gh_m - 1, int(box[1] / float(h_img) * gh_m)))
+                    gy2_m = max(gy1_m + 1, min(gh_m, int(math.ceil(box[3] / float(h_img) * gh_m))))
+                    gx1_m = max(0, min(gw_m - 1, int(box[0] / float(w_img) * gw_m)))
+                    gx2_m = max(gx1_m + 1, min(gw_m, int(math.ceil(box[2] / float(w_img) * gw_m))))
+                    sem_p4_support = float(np.percentile(sem_grid[gy1_m:gy2_m, gx1_m:gx2_m, 4], 80))
+
+                is_blank_bag_or_paddle = (
+                    (box_area_frac < 0.048 and strong_rel_ink < 32)
+                    or (sem_p4_support < 0.16 and not (strong_rel_ink >= 140 and char_blobs_m >= 16 and cool_sheet_frac >= 0.42))
+                )
                 is_saddle_or_wire = (
                     (not tucked_pouch_verified)
+                    or is_blank_bag_or_paddle
                     or (cool_sheet_frac < 0.24)
                     or (neutral_white_frac < 0.085)
                     or (p90_v_m < 164.0)
@@ -2526,13 +2561,29 @@ def detect_objects_in_image(
             fb = matched_fd["bbox"]
             fw, fh = fb[2] - fb[0], fb[3] - fb[1]
             fcx, fcy = 0.5 * (fb[0] + fb[2]), 0.5 * (fb[1] + fb[3])
-            # Reject top 'TESTED' conduit end-plate when U-bolt Allen Key pouch is strapped directly above the Flow Detector!
+            # Reject top 'TESTED' conduit end-plate when U-bolt Allen Key pouch or yellow CAUTION card is strapped directly above the Flow Detector!
             is_ubolt_conduit_side = any(
                 0.5 * (p["bbox"][1] + p["bbox"][3]) < fcy
                 and abs(0.5 * (p["bbox"][0] + p["bbox"][2]) - fcx) < 0.42 * max(fw, p["bbox"][2] - p["bbox"][0])
                 and p["bbox"][3] >= fb[1] - 0.35 * fh
                 for p in pouches_now
             )
+            if not is_ubolt_conduit_side and pcy < fcy + 0.04 * fh:
+                y_search_y1 = max(0, fb[1] - int(1.35 * fh))
+                y_search_y2 = max(y_search_y1 + 8, int(fcy))
+                y_search_x1 = max(0, fb[0] - int(0.15 * fw))
+                y_search_x2 = min(w_img, fb[2] + int(0.25 * fw))
+                above_crop = img_bgr[y_search_y1:y_search_y2, y_search_x1:y_search_x2]
+                plate_crop = img_bgr[pb[1]:pb[3], pb[0]:pb[2]]
+                # Distinguish strapped yellow CAUTION sticker (soft=False + zipper) vs warm wooden table;
+                # and detect green 'TESTED' QC stamp inside top conduit end-cap!
+                hsv_ab = cv2.cvtColor(above_crop, cv2.COLOR_BGR2HSV) if above_crop.size > 0 else None
+                yel_strict_above = float((compute_yellow_sticker_mask(hsv_ab, bgr=above_crop, soft=False) > 0).mean()) if hsv_ab is not None else 0.0
+                zip_above = float((compute_thin_red_zipper_mask(above_crop, hsv_ab) > 0).mean()) if hsv_ab is not None else 0.0
+                hsv_pl_chk = cv2.cvtColor(plate_crop, cv2.COLOR_BGR2HSV) if plate_crop.size > 0 else None
+                tested_green = float(((hsv_pl_chk[:, :, 0] >= 40) & (hsv_pl_chk[:, :, 0] <= 98) & (hsv_pl_chk[:, :, 1] >= 42)).mean()) if hsv_pl_chk is not None else 0.0
+                if (yel_strict_above >= 0.045 and zip_above >= 0.002) or tested_green >= 0.008:
+                    is_ubolt_conduit_side = True
             if is_ubolt_conduit_side:
                 continue
             claimed_fd_ids.add(matched_idx)

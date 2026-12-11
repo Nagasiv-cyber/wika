@@ -753,5 +753,83 @@
         448
       ]
     }
+  ],
+  "audit_36_no_manual_paddle_cable.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        200,
+        560,
+        560,
+        865
+      ]
+    }
+  ],
+  "audit_37_no_manual_paddle_pouch_1.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        332,
+        608,
+        695,
+        938
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        340,
+        222,
+        668,
+        495
+      ]
+    }
+  ],
+  "audit_38_no_manual_paddle_pouch_2.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        126,
+        562,
+        598,
+        922
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        232,
+        228,
+        612,
+        502
+      ]
+    }
+  ],
+  "audit_39_no_manual_paddle_side_3.jpg": [
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        62,
+        670,
+        465,
+        970
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        112,
+        290,
+        355,
+        725
+      ]
+    }
   ]
 }

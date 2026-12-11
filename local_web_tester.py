@@ -47,6 +47,7 @@ from ml_detector_core import (
 )
 
 MODEL_PATH = os.path.join(SCRIPT_DIR, "models", "wika_ml_detector.joblib")
+PIXEL_NPZ_V8_4 = os.path.join(SCRIPT_DIR, "data", "ml_features", "pixel_seg_v8_4.npz")
 PIXEL_NPZ_V8 = os.path.join(SCRIPT_DIR, "data", "ml_features", "pixel_seg_v8.npz")
 FEATURES_NPZ_V6 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v6.npz")
 FEATURES_NPZ_V5 = os.path.join(SCRIPT_DIR, "data", "ml_features", "roi_features_v5.npz")
@@ -288,8 +289,9 @@ def load_or_rebuild_cloud_model():
                 _ = mdl.predict_proba(np.zeros((1, 416), dtype=np.float32))
                 pix_mdl = bundle.get("pixel_seg_model")
                 if pix_mdl is not None:
-                    _ = pix_mdl.predict_proba(np.zeros((1, 36), dtype=np.float32))
-                ver = bundle.get("calibration_version") or bundle.get("version") or "v8.3-hybrid-locateanything"
+                    p_dim = int(getattr(pix_mdl, "n_features_in_", bundle.get("pixel_feature_dim", 42)))
+                    _ = pix_mdl.predict_proba(np.zeros((1, p_dim), dtype=np.float32))
+                ver = bundle.get("calibration_version") or bundle.get("version") or "v8.4-fine-seg-anti-paddle"
                 print(f"Loaded WIKA 6-Class Hybrid Segmentation ML model ({ver}) from {MODEL_PATH}")
                 return attach_locateanything_engine(bundle)
         except Exception as exc:
@@ -301,10 +303,13 @@ def load_or_rebuild_cloud_model():
 
     from sklearn.ensemble import HistGradientBoostingClassifier
     pix_mdl = None
-    if os.path.exists(PIXEL_NPZ_V8):
-        parr = np.load(PIXEL_NPZ_V8)
+    pix_dim = 42
+    pix_npz = next((p for p in [PIXEL_NPZ_V8_4, PIXEL_NPZ_V8] if os.path.exists(p)), None)
+    if pix_npz:
+        parr = np.load(pix_npz)
+        pix_dim = int(parr["X"].shape[1])
         pix_mdl = HistGradientBoostingClassifier(
-            max_iter=105, learning_rate=0.09, max_depth=8, min_samples_leaf=14, l2_regularization=1.2, early_stopping=True, random_state=42
+            max_iter=120, learning_rate=0.09, max_depth=8, min_samples_leaf=14, l2_regularization=1.2, early_stopping=True, random_state=42
         )
         pix_mdl.fit(parr["X"], parr["y"])
 
@@ -321,8 +326,8 @@ def load_or_rebuild_cloud_model():
         "classes": CLASS_NAMES,
         "short_labels": SHORT_LABELS,
         "feature_dim": int(X.shape[1]),
-        "pixel_feature_dim": 36,
-        "calibration_version": "8.3-cloud-native-hybrid",
+        "pixel_feature_dim": pix_dim,
+        "calibration_version": "8.4-cloud-native-fine-seg",
     }
     try:
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)

@@ -840,5 +840,97 @@
         792
       ]
     }
+  ],
+  "manual_ref_05_front_close.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        80,
+        120,
+        652,
+        830
+      ]
+    }
+  ],
+  "tucked_man_09_ubolt_front_6.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        282,
+        138,
+        642,
+        476
+      ]
+    },
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        210,
+        198,
+        530,
+        488
+      ]
+    },
+    {
+      "class_id": 0,
+      "label": "flow_detector",
+      "bbox": [
+        80,
+        610,
+        676,
+        1022
+      ]
+    }
+  ],
+  "manual_ref_06_contents_far_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        270,
+        355,
+        495,
+        628
+      ]
+    }
+  ],
+  "manual_ref_07_front_far_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        222,
+        352,
+        522,
+        718
+      ]
+    }
+  ],
+  "manual_ref_08_contents_med_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        135,
+        72,
+        612,
+        662
+      ]
+    }
+  ],
+  "manual_ref_09_contents_macro_2.jpg": [
+    {
+      "class_id": 4,
+      "label": "manual",
+      "bbox": [
+        26,
+        15,
+        730,
+        866
+      ]
+    }
   ]
 }
