@@ -2114,8 +2114,9 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak,
     active_stg = get_active_webcam_stage()
     la_eng = MODEL_BUNDLE.get("locateanything_engine")
     is_cuda_la = bool(la_eng and str(la_eng.get("device", "")).startswith("cuda"))
-    # Run LocateAnything on every frame on CUDA (<40ms); on CPU keep live stream at ~100ms FPS and trigger LocateAnything neural boost as miss-rescue!
-    use_la_now = is_cuda_la or (la_eng is not None and active_stg in (2, 3, 4) and WEBCAM_MISS_STREAK >= 6 and (WEBCAM_MISS_STREAK % 8 == 6))
+    # Run LocateAnything on every frame on CUDA (<40ms); on CPU keep Stage 2 blazing fast (<80ms) and trigger v4 miss-rescue quickly after 3 misses!
+    use_la_now = is_cuda_la or (la_eng is not None and active_stg in (2, 3, 4) and WEBCAM_MISS_STREAK >= 3 and (WEBCAM_MISS_STREAK % 5 == 3))
+    scan_dim_live = 416 if active_stg == 2 else 512
     raw_dets, n_props = detect_objects_in_image(
         img_bgr,
         MODEL_BUNDLE,
@@ -2124,7 +2125,7 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak,
         conf_thresh_ak=conf_ak,
         conf_thresh_cover=conf_cover,
         conf_thresh_man=conf_man,
-        max_scan_dim=512,
+        max_scan_dim=scan_dim_live,
         active_stage=active_stg,
         use_locateanything=use_la_now,
     )

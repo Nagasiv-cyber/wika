@@ -1,0 +1,171 @@
+{
+  "audit_44_rec105423_packed_tilt_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        320,
+        32,
+        621,
+        294
+      ]
+    }
+  ],
+  "audit_45_rec105423_packed_tilt_2.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        301,
+        32,
+        603,
+        316
+      ]
+    }
+  ],
+  "audit_46_rec105423_empty_desk_NEG.jpg": [],
+  "audit_47_rec105423_packed_vert_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        351,
+        69,
+        718,
+        467
+      ]
+    }
+  ],
+  "audit_48_rec105423_packed_vert_2.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        327,
+        60,
+        633,
+        455
+      ]
+    }
+  ],
+  "audit_49_rec105423_packed_close_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        367,
+        33,
+        714,
+        417
+      ]
+    }
+  ],
+  "audit_50_rec105423_packed_front_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        295,
+        32,
+        704,
+        261
+      ]
+    }
+  ],
+  "audit_51_rec105423_desk_diag_1.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        363,
+        284,
+        601,
+        484
+      ]
+    }
+  ],
+  "audit_52_rec105423_desk_hand_2.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        439,
+        250,
+        630,
+        472
+      ]
+    }
+  ],
+  "audit_53_rec105423_desk_diag_3.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        327,
+        195,
+        562,
+        418
+      ]
+    }
+  ],
+  "audit_54_rec105423_desk_diag_4.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        327,
+        194,
+        562,
+        419
+      ]
+    }
+  ],
+  "audit_55_rec105423_desk_diag_5.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        327,
+        194,
+        562,
+        419
+      ]
+    }
+  ],
+  "audit_56_rec105423_packed_close_2.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        462,
+        6,
+        724,
+        303
+      ]
+    }
+  ],
+  "audit_57_rec105423_packed_close_3.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        440,
+        32,
+        724,
+        370
+      ]
+    }
+  ],
+  "audit_58_rec105423_packed_close_4.jpg": [
+    {
+      "class_id": 1,
+      "label": "allen_key_with_cover",
+      "bbox": [
+        355,
+        32,
+        711,
+        365
+      ]
+    }
+  ]
+}

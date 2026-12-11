@@ -20,7 +20,7 @@ import numpy as np
 
 
 # -------------------------------------------------------------------------
-# LocateAnything YOLO11m-Seg v2 Neural Co-Calibration Bridge (v8.3 Hybrid)
+# LocateAnything YOLO11m-Seg v4 Neural Co-Calibration Bridge (v8.5 Hybrid)
 # -------------------------------------------------------------------------
 # Maps LocateAnything's 7 segmentation classes -> WIKA 6-class QC schema:
 #   0: flow_detector       -> 0 (Fire Sprinkler Flow Detector)
@@ -31,22 +31,24 @@ import numpy as np
 #   5: front_plate         -> 5 (Front Plate)
 #   6: cable_tie_tag       -> auxiliary (ignored as standalone target)
 LA_TO_WIKA_CID = {0: 0, 1: 1, 2: 3, 3: 2, 4: 4, 5: 5}
-# Per-class blend weights calibrated from LocateAnything checkpoints/wika_yolo11m_seg_v2/metrics.json:
-LA_BLEND_ALPHA = {0: 0.42, 1: 0.42, 2: 0.38, 3: 0.28, 4: 0.42, 5: 0.44}
+# Per-class blend weights calibrated from LocateAnything checkpoints/wika_yolo11m_seg_v4/metrics.json:
+LA_BLEND_ALPHA = {0: 0.44, 1: 0.50, 2: 0.36, 3: 0.34, 4: 0.46, 5: 0.44}
 
 
 def load_locateanything_yolo(model_dir=None):
     """
-    Loads the sibling LocateAnything YOLO11m-Seg v2 checkpoint (CUDA RTX 3050 or CPU) when available
-    in the runtime environment so both models co-calibrate and work together in <35 ms!
+    Loads the sibling LocateAnything YOLO11m-Seg v4 checkpoint (with v2 fallback) when available
+    in the runtime environment so both models co-calibrate (<40ms CUDA, ~245ms @416px CPU)!
     Gracefully returns None in restricted/cloud-CPU environments without PyTorch/Ultralytics.
     """
     candidates = []
     if model_dir:
+        candidates.append(os.path.join(model_dir, "locateanything_yolo11m_seg_v4.pt"))
         candidates.append(os.path.join(model_dir, "locateanything_yolo11m_seg_v2.pt"))
-    candidates.append(
-        r"C:\Users\Administrator\.gemini\antigravity\scratch\locateanything-inspector\checkpoints\wika_yolo11m_seg_v2\best.pt"
-    )
+    candidates.extend([
+        r"C:\Users\Administrator\.gemini\antigravity\scratch\locateanything-inspector\checkpoints\wika_yolo11m_seg_v4\best.pt",
+        r"C:\Users\Administrator\.gemini\antigravity\scratch\locateanything-inspector\checkpoints\wika_yolo11m_seg_v2\best.pt",
+    ])
     weights_path = next((p for p in candidates if p and os.path.isfile(p)), None)
     if not weights_path:
         return None
@@ -58,25 +60,27 @@ def load_locateanything_yolo(model_dir=None):
         from ultralytics import YOLO
 
         device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        infer_sz = 576 if str(device).startswith("cuda") else 416
         yolo = YOLO(weights_path)
-        dummy = np.zeros((384, 576, 3), dtype=np.uint8)
-        yolo.predict(dummy, imgsz=576, conf=0.20, device=device, retina_masks=False, verbose=False)
-        return {"model": yolo, "device": device, "weights_path": weights_path, "imgsz": 576}
+        dummy = np.zeros((320, infer_sz, 3), dtype=np.uint8)
+        yolo.predict(dummy, imgsz=infer_sz, conf=0.20, device=device, retina_masks=False, verbose=False)
+        return {"model": yolo, "device": device, "weights_path": weights_path, "imgsz": infer_sz}
     except Exception:
         return None
 
 
 def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
     """
-    Runs LocateAnything YOLO11m-Seg v2 neural instance segmentation + distant-pouch concavity refinement
-    (ported directly from locateanything-inspector/seg_runtime.py) and returns mapped WIKA candidates.
+    Runs LocateAnything YOLO11m-Seg v4 neural instance segmentation + v4 packed U-bolt chrome filter,
+    conflicting pouch arbitration, and distant-pouch concavity refinement (from seg_runtime.py).
     """
     if not la_engine or la_engine.get("model") is None:
         return []
     try:
         h_orig, w_orig = img_bgr.shape[:2]
+        infer_dim = int(la_engine.get("imgsz", 416))
         max_dim = max(h_orig, w_orig)
-        scale = 576.0 / float(max_dim) if max_dim > 576 else 1.0
+        scale = float(infer_dim) / float(max_dim) if max_dim > infer_dim else 1.0
         work = (
             cv2.resize(img_bgr, (max(32, int(round(w_orig * scale))), max(32, int(round(h_orig * scale)))), interpolation=cv2.INTER_LINEAR)
             if scale < 1.0
@@ -86,7 +90,7 @@ def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
         frame_area = float(max(1, wh * ww))
         res = la_engine["model"].predict(
             work,
-            imgsz=la_engine.get("imgsz", 576),
+            imgsz=infer_dim,
             conf=0.14,
             iou=0.50,
             device=la_engine.get("device", "cpu"),
@@ -109,6 +113,7 @@ def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
 
         raw_items = []
         key_hints = []
+        pack_anchors = []
         for idx in range(len(clss)):
             la_cid = int(clss[idx])
             if la_cid not in LA_TO_WIKA_CID:
@@ -121,15 +126,46 @@ def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
             pts_f = pts.astype(np.float32)
             if float(cv2.contourArea(pts_f.reshape(-1, 1, 2))) < 20.0:
                 continue
+            if wika_cid in (0, 1) and cf >= 0.30:
+                pack_anchors.append(pts_f)
             if wika_cid in (1, 2):
                 key_hints.append({"cid": wika_cid, "conf": cf, "pts": pts_f})
             if wika_cid not in stage_allowed:
                 continue
-            if cf < (0.42 if wika_cid == 4 else (0.18 if wika_cid == 2 else 0.25)):
+            if cf < (0.42 if wika_cid == 4 else (0.24 if wika_cid == 2 else 0.24)):
                 continue
             raw_items.append({"cid": wika_cid, "conf": cf, "pts": pts_f})
 
-        # Distant pouch concavity co-calibration from locateanything-inspector/seg_runtime.py:
+        # v4 Packed-U-Bolt Chrome Suppression (ported from seg_runtime.py _suppress_packed_ubolt_loose_key):
+        # Prevents shiny chrome U-bolts overlapping a packed Flow Detector or pouch from firing loose_allen_key.
+        if pack_anchors and any(it["cid"] == 2 for it in raw_items):
+            sz_a = 128
+            anc_mask = np.zeros((sz_a, sz_a), dtype=np.uint8)
+            for ap in pack_anchors:
+                ap_s = np.column_stack([
+                    np.clip(ap[:, 0] / float(max(1, ww)) * sz_a, 0, sz_a - 1),
+                    np.clip(ap[:, 1] / float(max(1, wh)) * sz_a, 0, sz_a - 1),
+                ]).astype(np.int32)
+                if len(ap_s) >= 3:
+                    cv2.fillPoly(anc_mask, [ap_s], 1)
+            filtered_items = []
+            for it in raw_items:
+                if it["cid"] == 2:
+                    lp = it["pts"]
+                    lp_s = np.column_stack([
+                        np.clip(lp[:, 0] / float(max(1, ww)) * sz_a, 0, sz_a - 1),
+                        np.clip(lp[:, 1] / float(max(1, wh)) * sz_a, 0, sz_a - 1),
+                    ]).astype(np.int32)
+                    if len(lp_s) >= 3:
+                        lm = np.zeros((sz_a, sz_a), dtype=np.uint8)
+                        cv2.fillPoly(lm, [lp_s], 1)
+                        overlap = int(np.logical_and(lm, anc_mask).sum()) / float(max(1, int(lm.sum())))
+                        if overlap >= 0.30:
+                            continue
+                filtered_items.append(it)
+            raw_items = filtered_items
+
+        # Distant pouch concavity co-calibration + v4 conflicting pouch resolution:
         inv = 1.0 / scale
         out = []
         for it in raw_items:
@@ -162,6 +198,20 @@ def predict_locateanything_yolo(img_bgr, la_engine, active_stage=None):
                 "bbox": [x1, y1, x2, y2],
                 "polygon": poly_int,
             })
+
+        # v4 _suppress_conflicting_pouch_masks: prefer allen_key_in_cover over empty_cover_only when overlapping
+        pouches = [o for o in out if o["class_id"] in (1, 3)]
+        if len(pouches) > 1:
+            others = [o for o in out if o["class_id"] not in (1, 3)]
+            best_in = max([p for p in pouches if p["class_id"] == 1], key=lambda p: p["confidence"], default=None)
+            best_emp = max([p for p in pouches if p["class_id"] == 3], key=lambda p: p["confidence"], default=None)
+            if best_in and best_emp and compute_iou(best_in["bbox"], best_emp["bbox"]) >= 0.22:
+                if best_in["confidence"] >= 0.48 and (best_emp["confidence"] - best_in["confidence"]) <= 0.25:
+                    out = others + [best_in]
+                elif best_in["confidence"] >= best_emp["confidence"]:
+                    out = others + [best_in]
+                else:
+                    out = others + [best_emp]
         return out
     except Exception:
         return []
@@ -795,6 +845,11 @@ def _propose_cover_pouches(img_bgr, gray, hsv):
         ex = int(ybw * 0.25)
         proposals.append(clip_box([yx - ex, yy - int(ybh * 0.54), yx + ybw + ex, yy + ybh + int(ybh * 0.64)], w, h))
         proposals.append(clip_box([yx - int(ybw * 0.28), yy - int(ybh * 0.35), yx + ybw + int(ybw * 0.28), yy + ybh + int(ybh * 0.96)], w, h))
+        # Rotated / 90-deg sideways / diagonal packed-in-bag pouch crops (v8.5):
+        proposals.append(clip_box([yx - int(ybw * 0.65), yy - int(ybh * 0.48), yx + ybw + int(ybw * 0.65), yy + ybh + int(ybh * 0.56)], w, h))
+        if ybh >= int(0.92 * ybw):
+            proposals.append(clip_box([yx - int(ybw * 1.15), yy - int(ybh * 0.28), yx + ybw + int(ybw * 0.25), yy + ybh + int(ybh * 0.35)], w, h))
+            proposals.append(clip_box([yx - int(ybw * 0.25), yy - int(ybh * 0.28), yx + ybw + int(ybw * 1.15), yy + ybh + int(ybh * 0.35)], w, h))
         # Tight pouch crop for close-up webcam packed-bag views (excludes lower gray conduit plate):
         proposals.append(clip_box([yx - int(ybw * 0.24), yy - int(ybh * 1.15), yx + ybw + int(ybw * 0.34), yy + ybh + int(ybh * 0.52)], w, h))
         # Tucked-manual regions behind/above strapped U-bolt CAUTION pouch in packed assemblies:
@@ -1153,7 +1208,8 @@ def _propose_multiscale_windows(img_bgr):
 
 def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=None, sem_grid=None):
     h_orig, w_orig = img_bgr.shape[:2]
-    scale = float(max_scan_dim) / max(h_orig, w_orig) if max(h_orig, w_orig) > max_scan_dim else 1.0
+    eff_scan = min(max_scan_dim, 340) if (active_stage == 2 and not include_grid) else max_scan_dim
+    scale = float(eff_scan) / max(h_orig, w_orig) if max(h_orig, w_orig) > eff_scan else 1.0
     scan_img = cv2.resize(img_bgr, (int(w_orig * scale), int(h_orig * scale)), interpolation=cv2.INTER_AREA) if scale < 1.0 else img_bgr
     hs, ws = scan_img.shape[:2]
 
@@ -1168,9 +1224,23 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
         props.extend(_propose_cover_pouches(scan_img, gray, hsv))
         target_sem_cids = [0]
     elif active_stage == 2:
+        # Put high-precision learned sem_grid contours FIRST before Stage-2 morphology cap so packed pouches never get dropped!
+        if sem_grid is not None:
+            for scid in (1, 3, 2):
+                pmap = cv2.resize(sem_grid[:, :, scid], (ws, hs), interpolation=cv2.INTER_LINEAR)
+                for thr in (0.42, 0.58):
+                    bm = (pmap >= thr).astype(np.uint8) * 255
+                    bm = cv2.morphologyEx(bm, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+                    nl_s, _, st_s, _ = cv2.connectedComponentsWithStats(bm)
+                    for i in range(1, nl_s):
+                        sx, sy, sbw, sbh, sarea = st_s[i]
+                        if sbw >= 16 and sbh >= 16 and sarea >= 220:
+                            px, py = int(sbw * 0.12), int(sbh * 0.12)
+                            props.append(clip_box([sx - px, sy - py, sx + sbw + px, sy + sbh + py], ws, hs))
+                            props.append(clip_box([sx - int(sbw * 0.04), sy - int(sbh * 0.04), sx + int(sbw * 1.04), sy + int(sbh * 1.04)], ws, hs))
         props.extend(_propose_cover_pouches(scan_img, gray, hsv))
         props.extend(_propose_bare_allen_keys(scan_img, gray, hsv, lab))
-        target_sem_cids = [1, 2, 3]
+        target_sem_cids = []
     elif active_stage == 3:
         props.extend(_propose_manual_booklets(scan_img, gray, hsv))
         props.extend(_propose_tucked_manuals(scan_img, gray, hsv))
@@ -1193,7 +1263,7 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
         target_sem_cids = [0, 1, 2, 3, 4, 5]
 
     # Add direct learned Fine-Grain Semantic Pixel-Segmentation Mask region contours (3x thresholds break manual off paddle!):
-    if sem_grid is not None:
+    if sem_grid is not None and target_sem_cids:
         thrs = (0.36, 0.54, 0.68) if active_stage == 3 else (0.38, 0.56)
         for scid in target_sem_cids:
             pmap = cv2.resize(sem_grid[:, :, scid], (ws, hs), interpolation=cv2.INTER_LINEAR)
@@ -1210,8 +1280,8 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
     if include_grid:
         props.extend(_propose_multiscale_windows(scan_img))
 
-    dedup_thr = 0.85 if include_grid else (0.68 if active_stage == 3 else (0.66 if active_stage in (1, 2, 4) else 0.70))
-    max_k = 175 if include_grid else (44 if active_stage == 3 else (32 if active_stage in (1, 2, 4) else 96))
+    dedup_thr = 0.85 if include_grid else (0.68 if active_stage == 3 else (0.56 if active_stage == 2 else (0.66 if active_stage in (1, 4) else 0.70)))
+    max_k = 175 if include_grid else (44 if active_stage == 3 else (9 if active_stage == 2 else (32 if active_stage in (1, 4) else 96)))
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -2088,6 +2158,51 @@ def extract_roi_features(roi_bgr):
     return np.concatenate([hog_vec, hist_vec, geom_vec, topo_vec, canon_hog_vec, pouch_plate_vec])  # 416-D
 
 
+def _check_pouch_allen_bar_360(roi_bgr):
+    """
+    Orientation-invariant 360-deg metallic Allen-key bar detector inside transparent cover pouches.
+    Checks ALL 4 sides (top, bottom, left, right) outside yellow/white sticker, fingers & red zipper
+    so tilted/90-deg packed pouches on the Flow Detector U-bolt never fail bottom-only checks.
+    """
+    p = cv2.resize(roi_bgr, (96, 96), interpolation=cv2.INTER_AREA)
+    g = cv2.cvtColor(p, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
+    S, V = hsv[:, :, 1], hsv[:, :, 2]
+    bmr = p[:, :, 0].astype(np.int16) - p[:, :, 2].astype(np.int16)
+    ym = compute_yellow_sticker_mask(hsv, bgr=p, soft=True)
+    wm = ((S < 48) & (V > 132) & ((bmr >= 2) | (V > 176))).astype(np.uint8) * 255
+    wm = cv2.morphologyEx(wm, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    sticker_src = ym if float((ym > 0).mean()) >= 0.05 else wm
+    sticker = cv2.dilate(sticker_src, np.ones((5, 5), np.uint8)) > 0
+    skin = cv2.dilate((compute_skin_mask(p).astype(np.uint8)) * 255, np.ones((7, 7), np.uint8)) > 0
+    red_zip = cv2.dilate(compute_thin_red_zipper_mask(p, hsv), np.ones((5, 5), np.uint8)) > 0
+    red_ind = cv2.dilate(compute_industrial_red_mask(p, hsv=hsv, mode="standard"), np.ones((5, 5), np.uint8)) > 0
+
+    interior = (~sticker) & (~skin) & (~red_zip) & (~red_ind) & (S < 80)
+    interior[:4, :] = False
+    interior[-4:, :] = False
+    interior[:, :4] = False
+    interior[:, -4:] = False
+
+    bh = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
+    ys, xs = np.where(sticker_src > 0)
+    cy_s, cx_s = (float(ys.mean()), float(xs.mean())) if len(ys) > 20 else (48.0, 48.0)
+    yy_idx = np.arange(96)[:, None]
+    xx_idx = np.arange(96)[None, :]
+    zones = [
+        interior & (yy_idx < cy_s - 6),
+        interior & (yy_idx > cy_s + 6),
+        interior & (xx_idx < cx_s - 6),
+        interior & (xx_idx > cx_s + 6),
+    ]
+    z_bh95 = max([float(np.percentile(bh[z], 95)) if np.count_nonzero(z) > 30 else 0.0 for z in zones])
+    bh_px = ((bh > 22.0) & interior).astype(np.uint8) * 255
+    bh_px = cv2.morphologyEx(bh_px, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    nl_b, _, st_b, _ = cv2.connectedComponentsWithStats(bh_px)
+    max_bh_len = max([max(st_b[i][2], st_b[i][3]) / 96.0 for i in range(1, nl_b) if st_b[i][4] >= 18], default=0.0)
+    return (z_bh95 >= 17.5) or (max_bh_len >= 0.125), z_bh95, max_bh_len
+
+
 def detect_objects_in_image(
     img_bgr,
     model_bundle,
@@ -2118,8 +2233,13 @@ def detect_objects_in_image(
         else []
     )
 
-    # Run fine-grain 18x18 (324-cell) pixel_seg_model on Stage 3 AND full-scene mode to break manuals cleanly away from white paddles/saddles!
-    sem_grid = None if active_stage in (1, 2, 4) else predict_semantic_grid(img_bgr, model_bundle, grid_n=18)
+    # Run fast 14x14 (196-cell, ~16ms) pixel_seg_model in Stage 2 AND 18x18 (324-cell) in Stage 3 / full-scene mode!
+    if active_stage in (1, 4):
+        sem_grid = None
+    elif active_stage == 2:
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=14)
+    else:
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=18)
     proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
     if la_preds:
         for lp in la_preds:
@@ -2248,7 +2368,20 @@ def detect_objects_in_image(
                 fd_meta[tuple(box)] = (max(red_total, hazy_red_frac, packed_red_frac), red_top, red_bot, aspect)
 
         # Unified Zero-Gap Cover Pouch Decision (Class 1 'Allen Key (With Cover)' vs Class 3 'Only Cover')
-        elif cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover) and not is_wall_strip:
+        elif (
+            not is_wall_strip
+            and (
+                (cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover))
+                or (
+                    active_stage == 2
+                    and sem_grid is not None
+                    and float(p[1]) >= 0.22
+                    and float(p[1]) > float(p[3]) * 1.5
+                    and ((pouch_yellow >= 0.055) or (pouch_sticker >= 0.072))
+                    and red_total <= 0.25
+                )
+            )
+        ):
             roi_p48 = cv2.resize(img_bgr[box[1]:box[3], box[0]:box[2]], (48, 48), interpolation=cv2.INTER_AREA)
             dark_bezel_frac = float((cv2.cvtColor(roi_p48, cv2.COLOR_BGR2HSV)[:, :, 2] < 42).mean())
             has_cover_cue = ((pouch_yellow >= 0.055) or (pouch_sticker >= 0.072)) and (dark_bezel_frac <= 0.45)
@@ -2256,28 +2389,48 @@ def detect_objects_in_image(
                 bot_bh_excess = float(fv[409])
                 max_h_arm = float(fv[408])
                 is_edge_clipped = (box[3] >= h_img - 4) or (box[1] <= 4)
+                # Orientation-invariant 360-deg bar + sem_grid check (fixes tilted/sideways packed pouches on U-bolt!)
+                has_bar_360, z_bh95_360, max_bh_360 = _check_pouch_allen_bar_360(img_bgr[box[1]:box[3], box[0]:box[2]])
+                sem_ak_sup, sem_emp_sup = 0.0, 0.0
+                if sem_grid is not None:
+                    gh_p, gw_p = sem_grid.shape[:2]
+                    gy1_p = max(0, min(gh_p - 1, int(box[1] / float(h_img) * gh_p)))
+                    gy2_p = max(gy1_p + 1, min(gh_p, int(math.ceil(box[3] / float(h_img) * gh_p))))
+                    gx1_p = max(0, min(gw_p - 1, int(box[0] / float(w_img) * gw_p)))
+                    gx2_p = max(gx1_p + 1, min(gw_p, int(math.ceil(box[2] / float(w_img) * gw_p))))
+                    sem_ak_sup = float(np.percentile(sem_grid[gy1_p:gy2_p, gx1_p:gx2_p, 1], 80))
+                    sem_emp_sup = float(np.percentile(sem_grid[gy1_p:gy2_p, gx1_p:gx2_p, 3], 80))
+
+                is_sem_rescue = not (cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover))
+                if is_sem_rescue and not (sem_ak_sup >= 0.74 and sem_ak_sup > sem_emp_sup + 0.16):
+                    continue
+
                 has_allen_bar = (
-                    (bot_rh_excess >= 0.10 and max_w_bar >= 0.12)
+                    has_bar_360
+                    or (bot_rh_excess >= 0.10 and max_w_bar >= 0.12)
                     or (bot_bh_excess >= 0.16 and (max_w_bar >= 0.07 or max_h_arm >= 0.12 or bot_rh_excess >= 0.08))
                     or (max_w_bar >= 0.22)
                     or (card_contrast >= 0.52 and card_dark_bar >= 0.040)
                     or (allen_pouch_score >= 0.34)
                     or (is_edge_clipped and bot_bh_excess >= 0.12 and allen_pouch_score >= 0.24)
+                    or (sem_ak_sup >= 0.70 and sem_ak_sup > sem_emp_sup + 0.22 and float(p[1]) >= 0.30 and float(p[1]) > float(p[3]) * 3.0)
                 )
-                # Empty Pouch Physical Guard: if non-skin interior has ZERO metallic rod/bar contrast, NEVER pass as Class 1!
+                # Empty Pouch Physical Guard: only force Only Cover when BOTH bottom-zone AND 360-deg bar scan see zero metal!
                 clearly_empty_interior = (
                     (not has_allen_bar)
+                    and (not has_bar_360)
+                    and (z_bh95_360 <= 16.5)
                     and (bot_bh_excess <= 0.085)
                     and (bot_rh_excess <= 0.095)
                     and (max_w_bar <= 0.085)
                     and (card_contrast < 0.44)
-                    and (skin_total >= 0.06 or float(p[3]) >= 0.08)
+                    and (skin_total >= 0.06 or float(p[3]) >= 0.20)
                 )
-                if clearly_empty_interior or (float(p[3]) >= 0.58 and float(p[3]) > float(p[1]) * 1.35):
+                if clearly_empty_interior or (float(p[3]) >= 0.58 and float(p[3]) > float(p[1]) * 1.35 and not (has_bar_360 and sem_ak_sup >= 0.75)):
                     win_cid = 3
                     win_conf = max(0.82, float(p[3]) + 0.75 * float(p[1])) if clearly_empty_interior else float(p[3])
-                elif has_allen_bar and float(p[1]) >= 0.22:
-                    win_cid, win_conf = 1, max(0.78, float(p[1]) + 0.5 * float(p[3]))
+                elif has_allen_bar and (float(p[1]) >= 0.20 or sem_ak_sup >= 0.74):
+                    win_cid, win_conf = 1, max(0.78, float(p[1]) + 0.5 * float(p[3]), 0.88 * sem_ak_sup)
                 elif float(p[1]) >= 0.84 and float(p[1]) > float(p[3]) * 3.5 and (bot_bh_excess >= 0.085 or allen_pouch_score >= 0.18):
                     win_cid, win_conf = 1, float(p[1])
                 elif not has_allen_bar and (float(p[3]) + float(p[1])) >= 0.72:
@@ -2383,12 +2536,20 @@ def detect_objects_in_image(
                         and char_blobs_m >= 7
                     )
 
-                # Allow solid black 'Operating instructions' banner bars or dark background corners ONLY when dense crisp typography sits on cool paper!
+                # Allow solid black 'Operating instructions' banner bars or dense left-tucked booklets next to black grommets ONLY when dense crisp typography sits on cool paper!
                 has_strong_paper_typography = (
-                    fine_paper_pct >= 0.040
-                    and cool_sheet_frac >= 0.34
-                    and thick_pct_m <= 0.165
-                    and fine_pct_m >= thick_pct_m * 0.62
+                    (
+                        fine_paper_pct >= 0.040
+                        and cool_sheet_frac >= 0.34
+                        and thick_pct_m <= 0.165
+                        and fine_pct_m >= thick_pct_m * 0.62
+                    )
+                    or (
+                        fine_paper_pct >= 0.080
+                        and cool_sheet_frac >= 0.50
+                        and thick_pct_m <= 0.225
+                        and fine_pct_m >= thick_pct_m * 0.48
+                    )
                 )
 
                 p90_v_m = float(np.percentile(v_m128, 90))

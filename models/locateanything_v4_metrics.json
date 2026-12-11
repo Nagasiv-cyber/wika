@@ -1,0 +1,76 @@
+{
+  "model": "YOLO11m-Seg v4 (packed-in-bag Allen key + smooth anti-shake segmentation)",
+  "version": "v4",
+  "box_map50": 86.49,
+  "box_map50_95": 67.51,
+  "mask_map50": 91.69,
+  "mask_map50_95": 65.44,
+  "mask_precision": 81.79,
+  "mask_recall": 88.43,
+  "primary_6class_mask_map50": 94.82,
+  "per_class": {
+    "flow_detector": {
+      "box_map50": 95.79,
+      "mask_precision": 93.08,
+      "mask_recall": 96.43,
+      "mask_map50": 95.79,
+      "mask_map50_95": 84.78
+    },
+    "allen_key_in_cover": {
+      "box_map50": 98.73,
+      "mask_precision": 100.0,
+      "mask_recall": 86.06,
+      "mask_map50": 98.38,
+      "mask_map50_95": 87.75
+    },
+    "empty_cover_only": {
+      "box_map50": 97.43,
+      "mask_precision": 62.73,
+      "mask_recall": 100.0,
+      "mask_map50": 97.43,
+      "mask_map50_95": 97.43
+    },
+    "loose_allen_key": {
+      "box_map50": 86.42,
+      "mask_precision": 74.35,
+      "mask_recall": 100.0,
+      "mask_map50": 93.37,
+      "mask_map50_95": 61.88
+    },
+    "manual": {
+      "box_map50": 99.57,
+      "mask_precision": 88.16,
+      "mask_recall": 100.0,
+      "mask_map50": 99.57,
+      "mask_map50_95": 74.5
+    },
+    "front_plate": {
+      "box_map50": 74.23,
+      "mask_precision": 75.38,
+      "mask_recall": 86.67,
+      "mask_map50": 84.36,
+      "mask_map50_95": 29.71
+    },
+    "cable_tie_tag": {
+      "box_map50": 53.23,
+      "mask_precision": 78.84,
+      "mask_recall": 49.84,
+      "mask_map50": 72.93,
+      "mask_map50_95": 22.02
+    }
+  },
+  "train_config": {
+    "dataset": "/home/adminstrator/datasets/wika_seg_v4/dataset.yaml",
+    "init_weights": "/home/adminstrator/yolo_runs/wika_v3_pre_v4_backup.pt",
+    "epochs": 28,
+    "lr0": 0.00038,
+    "imgsz": 640,
+    "batch": 4,
+    "mask_ratio": 2,
+    "retina_masks_val": true,
+    "train_minutes": 16.62,
+    "peak_train_vram_reserved_gb": 3.89
+  },
+  "weights_path": "/mnt/c/Users/Administrator/.gemini/antigravity/scratch/locateanything-inspector/checkpoints/wika_yolo11m_seg_v4/best.pt",
+  "created": "2026-12-11 10:47:05"
+}
