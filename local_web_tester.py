@@ -275,7 +275,7 @@ def attach_locateanything_engine(bundle):
     if LA_ENGINE_CACHE is None:
         LA_ENGINE_CACHE = load_locateanything_yolo(os.path.join(SCRIPT_DIR, "models"))
         if LA_ENGINE_CACHE is not None:
-            print(f"Attached LocateAnything YOLO11m-Seg v2 Hybrid Co-Calibrator ({LA_ENGINE_CACHE['device']}) from {LA_ENGINE_CACHE['weights_path']}")
+            print(f"Attached LocateAnything YOLO11m-Seg v4 Hybrid Co-Calibrator ({LA_ENGINE_CACHE['device']}) from {LA_ENGINE_CACHE['weights_path']}")
     bundle["locateanything_engine"] = LA_ENGINE_CACHE
     return bundle
 
@@ -1887,20 +1887,49 @@ function drawFastBoxes(videoEl, detections, inferMs, qc) {
     ctx.fillStyle = pal.fill;
     ctx.fill();
 
+    // Dense interior wireframe mesh lines clipped cleanly inside the 48-vertex segmentation mask!
+    ctx.save();
+    ctx.clip();
+    let minX = poly[0][0], maxX = poly[0][0], minY_m = poly[0][1], maxY_m = poly[0][1];
+    for (let i = 1; i < poly.length; i++) {
+      if (poly[i][0] < minX) minX = poly[i][0];
+      if (poly[i][0] > maxX) maxX = poly[i][0];
+      if (poly[i][1] < minY_m) minY_m = poly[i][1];
+      if (poly[i][1] > maxY_m) maxY_m = poly[i][1];
+    }
+    const meshStep = Math.max(14, Math.round(Math.min(vw, vh) / 34));
+    ctx.beginPath();
+    for (let x = Math.floor(minX / meshStep) * meshStep; x <= maxX; x += meshStep) {
+      ctx.moveTo(x, minY_m); ctx.lineTo(x, maxY_m);
+    }
+    for (let y = Math.floor(minY_m / meshStep) * meshStep; y <= maxY_m; y += meshStep) {
+      ctx.moveTo(minX, y); ctx.lineTo(maxX, y);
+    }
+    const spanY = maxY_m - minY_m;
+    for (let x = Math.floor(minX / meshStep) * meshStep - spanY; x <= maxX + spanY; x += meshStep * 2) {
+      ctx.moveTo(x, minY_m); ctx.lineTo(x + spanY, maxY_m);
+      ctx.moveTo(x + spanY, minY_m); ctx.lineTo(x, maxY_m);
+    }
+    ctx.lineWidth = 0.8;
+    ctx.globalAlpha = 0.44;
+    ctx.strokeStyle = pal.stroke;
+    ctx.stroke();
+    ctx.restore();
+
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 3.2;
     ctx.strokeStyle = pal.stroke;
     ctx.shadowColor = pal.stroke;
     ctx.shadowBlur = 11;
     ctx.stroke();
     ctx.restore();
 
-    const step = Math.max(1, Math.floor(poly.length / 8));
+    const step = Math.max(1, Math.floor(poly.length / 16));
     ctx.fillStyle = '#ffffff';
     for (let i = 0; i < poly.length; i += step) {
       ctx.beginPath();
-      ctx.arc(poly[i][0], poly[i][1], 3, 0, Math.PI * 2);
+      ctx.arc(poly[i][0], poly[i][1], 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
 

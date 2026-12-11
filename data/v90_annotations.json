@@ -1,0 +1,474 @@
+{
+  "ann": {
+    "audit_59_v90_packed_ubolt_front_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          131,
+          584,
+          460,
+          912
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          143,
+          149,
+          608,
+          552
+        ]
+      }
+    ],
+    "audit_60_v90_packed_back_nopouch_NEG.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          286,
+          554,
+          532,
+          817
+        ]
+      }
+    ],
+    "audit_61_v90_wallchart_back_NEG.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          31,
+          714,
+          317,
+          1019
+        ]
+      }
+    ],
+    "audit_62_v90_packed_tucked_opinst_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          18,
+          694,
+          387,
+          1018
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          113,
+          530,
+          392,
+          803
+        ]
+      },
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          152,
+          367,
+          482,
+          656
+        ]
+      }
+    ],
+    "audit_63_v90_wallchart_back_2_NEG.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          109,
+          798,
+          330,
+          997
+        ]
+      }
+    ],
+    "audit_64_v90_packed_angle_right_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          335,
+          559,
+          688,
+          923
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          379,
+          209,
+          677,
+          533
+        ]
+      }
+    ],
+    "audit_65_v90_packed_side_tilt_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          10,
+          520,
+          460,
+          1021
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          99,
+          343,
+          389,
+          750
+        ]
+      }
+    ],
+    "audit_66_v90_packed_wallchart_tested_NEG.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          139,
+          751,
+          461,
+          1020
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          325,
+          447,
+          531,
+          704
+        ]
+      },
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          154,
+          204,
+          510,
+          561
+        ]
+      }
+    ],
+    "audit_67_v90_packed_back_tucked_man_1.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          68,
+          566,
+          393,
+          846
+        ]
+      },
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          140,
+          252,
+          412,
+          455
+        ]
+      }
+    ],
+    "audit_68_v90_packed_back_tucked_man_tested.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          224,
+          705,
+          459,
+          892
+        ]
+      },
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          212,
+          288,
+          498,
+          450
+        ]
+      }
+    ],
+    "audit_69_v90_packed_front_tucked_opinst_2.jpg": [
+      {
+        "class_id": 0,
+        "label": "flow_detector",
+        "bbox": [
+          141,
+          813,
+          437,
+          969
+        ]
+      },
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          242,
+          357,
+          572,
+          658
+        ]
+      },
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          131,
+          173,
+          450,
+          539
+        ]
+      }
+    ],
+    "audit_70_v90_white_side_allen_in_cover.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          128,
+          363,
+          633,
+          847
+        ]
+      }
+    ],
+    "audit_71_v90_yellow_allen_in_cover_1.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          112,
+          388,
+          637,
+          895
+        ]
+      }
+    ],
+    "audit_72_v90_bare_allen_key_1.jpg": [
+      {
+        "class_id": 2,
+        "label": "allen_key_without_cover",
+        "bbox": [
+          143,
+          381,
+          592,
+          507
+        ]
+      }
+    ],
+    "audit_73_v90_empty_cover_1.jpg": [
+      {
+        "class_id": 3,
+        "label": "only_cover",
+        "bbox": [
+          140,
+          129,
+          634,
+          595
+        ]
+      }
+    ],
+    "audit_74_v90_yellow_allen_in_cover_2.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          112,
+          388,
+          637,
+          895
+        ]
+      }
+    ],
+    "audit_75_v90_yellow_allen_in_cover_diag.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          114,
+          313,
+          642,
+          824
+        ]
+      }
+    ],
+    "audit_76_v90_yellow_allen_in_cover_notie.jpg": [
+      {
+        "class_id": 1,
+        "label": "allen_key_with_cover",
+        "bbox": [
+          128,
+          92,
+          658,
+          594
+        ]
+      }
+    ],
+    "audit_77_v90_empty_cover_2.jpg": [
+      {
+        "class_id": 3,
+        "label": "only_cover",
+        "bbox": [
+          140,
+          129,
+          634,
+          595
+        ]
+      }
+    ],
+    "audit_78_v90_manual_contents_desk.jpg": [
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          136,
+          73,
+          611,
+          651
+        ]
+      }
+    ],
+    "audit_79_v90_manual_front_desk.jpg": [
+      {
+        "class_id": 4,
+        "label": "manual",
+        "bbox": [
+          89,
+          126,
+          651,
+          829
+        ]
+      }
+    ],
+    "audit_80_v90_tested_panel_NEG.jpg": [],
+    "audit_81_v90_tested_panel_NEG.jpg": [],
+    "audit_82_v90_rec115441_t61_NEG.jpg": [],
+    "audit_83_v90_rec115441_t63_NEG.jpg": []
+  },
+  "neg_zones": {
+    "audit_59_v90_packed_ubolt_front_1.jpg": [],
+    "audit_60_v90_packed_back_nopouch_NEG.jpg": [],
+    "audit_61_v90_wallchart_back_NEG.jpg": [
+      [
+        0,
+        0,
+        432,
+        286
+      ]
+    ],
+    "audit_62_v90_packed_tucked_opinst_1.jpg": [
+      [
+        0,
+        0,
+        432,
+        286
+      ]
+    ],
+    "audit_63_v90_wallchart_back_2_NEG.jpg": [
+      [
+        0,
+        0,
+        432,
+        286
+      ]
+    ],
+    "audit_64_v90_packed_angle_right_1.jpg": [],
+    "audit_65_v90_packed_side_tilt_1.jpg": [],
+    "audit_66_v90_packed_wallchart_tested_NEG.jpg": [
+      [
+        0,
+        0,
+        432,
+        190
+      ]
+    ],
+    "audit_67_v90_packed_back_tucked_man_1.jpg": [
+      [
+        0,
+        0,
+        432,
+        238
+      ]
+    ],
+    "audit_68_v90_packed_back_tucked_man_tested.jpg": [
+      [
+        0,
+        0,
+        432,
+        274
+      ]
+    ],
+    "audit_69_v90_packed_front_tucked_opinst_2.jpg": [
+      [
+        0,
+        0,
+        432,
+        159
+      ]
+    ],
+    "audit_70_v90_white_side_allen_in_cover.jpg": [],
+    "audit_71_v90_yellow_allen_in_cover_1.jpg": [],
+    "audit_72_v90_bare_allen_key_1.jpg": [],
+    "audit_73_v90_empty_cover_1.jpg": [],
+    "audit_74_v90_yellow_allen_in_cover_2.jpg": [],
+    "audit_75_v90_yellow_allen_in_cover_diag.jpg": [],
+    "audit_76_v90_yellow_allen_in_cover_notie.jpg": [],
+    "audit_77_v90_empty_cover_2.jpg": [],
+    "audit_78_v90_manual_contents_desk.jpg": [],
+    "audit_79_v90_manual_front_desk.jpg": [],
+    "audit_80_v90_tested_panel_NEG.jpg": [
+      [
+        0,
+        0,
+        440,
+        301
+      ]
+    ],
+    "audit_81_v90_tested_panel_NEG.jpg": [
+      [
+        0,
+        0,
+        450,
+        296
+      ]
+    ],
+    "audit_82_v90_rec115441_t61_NEG.jpg": [
+      [
+        0,
+        0,
+        1056,
+        480
+      ]
+    ],
+    "audit_83_v90_rec115441_t63_NEG.jpg": [
+      [
+        0,
+        0,
+        1056,
+        480
+      ]
+    ]
+  }
+}

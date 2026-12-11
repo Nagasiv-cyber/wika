@@ -588,6 +588,11 @@ def _propose_red_housings(img_bgr, hsv, lab):
                         proposals.append(clip_box([x - px, y - int(bh * 0.18), x + bw + px, y + bh + py], w, h))
                     proposals.append(clip_box([x, y, x + bw, y + bh], w, h))
                     proposals.append(clip_box([x - px, y, x + bw + px, y + int(bh * 1.15)], w, h))
+                    if y >= int(0.62 * h):
+                        up_h = max(int(bh * 1.9), int(h * 0.30))
+                        proposals.append(clip_box([x - int(bw * 0.14), y - up_h, x + int(bw * 1.45), y + bh + py], w, h))
+                        up_h2 = max(int(bh * 3.1), int(h * 0.42))
+                        proposals.append(clip_box([x - int(bw * 0.22), y - up_h2, x + int(bw * 2.65), y + bh + py], w, h))
 
                 if mode not in ("packed_shadow", "webcam_haze") and bw > 0.62 * w and bh > 0.35 * h:
                     sub_gray = cv2.cvtColor(img_bgr[y:y+bh, x:x+bw], cv2.COLOR_BGR2GRAY)
@@ -1056,6 +1061,25 @@ def _propose_tucked_manuals(img_bgr, gray, hsv):
             proposals.append(clip_box([x + int(0.58 * bw), y, x + bw, y + bh_c], w, h))
             proposals.append(clip_box([x + int(0.46 * bw), y, x + bw, y + bh_c], w, h))
 
+    # 4. Crisp 'Contents' / 'Operating instructions' Booklet Header Strips peeking above white paddle (y in [18%..62%], isolating from top wall charts):
+    y_band_top = int(0.18 * h)
+    y_band_bot = int(0.62 * h)
+    if y_band_bot > y_band_top + 24:
+        mid_ink = np.zeros_like(ink)
+        mid_ink[y_band_top:y_band_bot, :] = ink[y_band_top:y_band_bot, :]
+        ink_band = cv2.morphologyEx(mid_ink, cv2.MORPH_CLOSE, np.ones((max(9, int(13 * sf)), max(23, int(35 * sf))), np.uint8))
+        ink_band = cv2.morphologyEx(ink_band, cv2.MORPH_OPEN, np.ones((3, 5), np.uint8))
+        nl_ib, _, st_ib, _ = cv2.connectedComponentsWithStats(ink_band)
+        cool_mask = (S < 56) & (V > 122) & ((b_ch - r_ch) >= -8) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0)
+        for i in range(1, nl_ib):
+            tx, ty, tbw, tbh, tarea = st_ib[i]
+            if tbw < int(42 * sf) or tbh < int(14 * sf) or tbw > int(0.84 * w) or tbh > int(0.38 * h):
+                continue
+            if float(cool_mask[ty:ty + tbh, tx:tx + tbw].mean()) >= 0.36:
+                proposals.append(clip_box([tx - 10, ty - 8, tx + tbw + 10, ty + tbh + 8], w, h))
+                proposals.append(clip_box([tx - int(0.10 * tbw), ty - int(0.25 * tbh), tx + int(1.14 * tbw), ty + int(1.90 * tbh)], w, h))
+                proposals.append(clip_box([tx - int(0.16 * tbw), ty - int(0.18 * tbh), tx + int(1.18 * tbw), ty + int(2.75 * tbh)], w, h))
+
     return proposals
 
 
@@ -1224,7 +1248,8 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
         props.extend(_propose_cover_pouches(scan_img, gray, hsv))
         target_sem_cids = [0]
     elif active_stage == 2:
-        # Put high-precision learned sem_grid contours FIRST before Stage-2 morphology cap so packed pouches never get dropped!
+        # Put high-precision learned sem_grid contours + pouch proposals FIRST (up to 7), then reserve 4 slots for bare Allen keys!
+        pouch_cands = []
         if sem_grid is not None:
             for scid in (1, 3, 2):
                 pmap = cv2.resize(sem_grid[:, :, scid], (ws, hs), interpolation=cv2.INTER_LINEAR)
@@ -1236,10 +1261,12 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
                         sx, sy, sbw, sbh, sarea = st_s[i]
                         if sbw >= 16 and sbh >= 16 and sarea >= 220:
                             px, py = int(sbw * 0.12), int(sbh * 0.12)
-                            props.append(clip_box([sx - px, sy - py, sx + sbw + px, sy + sbh + py], ws, hs))
-                            props.append(clip_box([sx - int(sbw * 0.04), sy - int(sbh * 0.04), sx + int(sbw * 1.04), sy + int(sbh * 1.04)], ws, hs))
-        props.extend(_propose_cover_pouches(scan_img, gray, hsv))
-        props.extend(_propose_bare_allen_keys(scan_img, gray, hsv, lab))
+                            pouch_cands.append(clip_box([sx - px, sy - py, sx + sbw + px, sy + sbh + py], ws, hs))
+                            pouch_cands.append(clip_box([sx - int(sbw * 0.04), sy - int(sbh * 0.04), sx + int(sbw * 1.04), sy + int(sbh * 1.04)], ws, hs))
+        pouch_cands.extend(_propose_cover_pouches(scan_img, gray, hsv))
+        bare_cands = _propose_bare_allen_keys(scan_img, gray, hsv, lab)
+        props.extend(deduplicate_boxes(pouch_cands, iou_thresh=0.58, max_keep=7))
+        props.extend(deduplicate_boxes(bare_cands, iou_thresh=0.52, max_keep=4))
         target_sem_cids = []
     elif active_stage == 3:
         props.extend(_propose_manual_booklets(scan_img, gray, hsv))
@@ -1280,8 +1307,8 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
     if include_grid:
         props.extend(_propose_multiscale_windows(scan_img))
 
-    dedup_thr = 0.85 if include_grid else (0.68 if active_stage == 3 else (0.56 if active_stage == 2 else (0.66 if active_stage in (1, 4) else 0.70)))
-    max_k = 175 if include_grid else (44 if active_stage == 3 else (9 if active_stage == 2 else (32 if active_stage in (1, 4) else 96)))
+    dedup_thr = 0.85 if include_grid else (0.68 if active_stage == 3 else (0.58 if active_stage == 2 else (0.66 if active_stage in (1, 4) else 0.70)))
+    max_k = 175 if include_grid else (44 if active_stage == 3 else (11 if active_stage == 2 else (32 if active_stage in (1, 4) else 96)))
     dedup = deduplicate_boxes(props, iou_thresh=dedup_thr, max_keep=max_k)
     if scale < 1.0:
         inv = 1.0 / scale
@@ -1653,13 +1680,32 @@ def extract_instance_segmentation_polygon(img_bgr, bbox, class_id, sem_grid=None
         main_cnt = cv2.convexHull(pts_all)
 
     perim = max(1.0, cv2.arcLength(main_cnt, True))
-    eps_factor = 0.008 if class_id in (0, 1, 3, 4) else (0.010 if class_id == 2 else 0.013)
-    approx = cv2.approxPolyDP(main_cnt, eps_factor * perim, True)
-    if len(approx) < 4:
+    raw_pts = main_cnt.reshape(-1, 2).astype(np.float32)
+    # Build high-density 48-vertex smooth closed boundary mesh (no coarse 5-point boxes!)
+    if len(raw_pts) >= 4:
+        # Uniform arc-length resampling -> Chaikin smoothing pass -> 48 crisp mesh boundary nodes
+        closed_pts = np.vstack([raw_pts, raw_pts[0:1]])
+        seg_lens = np.linalg.norm(np.diff(closed_pts, axis=0), axis=1)
+        cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
+        total_len = float(cum[-1])
+        if total_len > 2.0:
+            n_target = 48 if class_id in (0, 1, 3, 4) else 36
+            samples = np.linspace(0.0, total_len, n_target, endpoint=False)
+            rx = np.interp(samples, cum, closed_pts[:, 0])
+            ry = np.interp(samples, cum, closed_pts[:, 1])
+            pts_f = np.stack([rx, ry], axis=1).astype(np.float32)
+            # Single gentle Chaikin pass keeps corners hugging object tightly without jitter
+            p_next = np.roll(pts_f, -1, axis=0)
+            p_prev = np.roll(pts_f, 1, axis=0)
+            pts_f = 0.20 * p_prev + 0.60 * pts_f + 0.20 * p_next
+            pts = np.round(pts_f).astype(np.int32)
+        else:
+            approx = cv2.approxPolyDP(main_cnt, 0.004 * perim, True)
+            pts = approx.reshape(-1, 2)
+    else:
         rect = cv2.minAreaRect(main_cnt)
-        approx = np.int32(cv2.boxPoints(rect)).reshape(-1, 1, 2)
+        pts = np.int32(cv2.boxPoints(rect)).reshape(-1, 2)
 
-    pts = approx.reshape(-1, 2)
     poly = [[int(max(0, min(w_img - 1, x1 + int(px)))), int(max(0, min(h_img - 1, y1 + int(py))))] for px, py in pts]
 
     M = cv2.moments(main_cnt)
@@ -1709,6 +1755,40 @@ def render_segmentation_overlay(frame_bgr, detections, alpha=0.34):
 
     cv2.addWeighted(overlay, alpha, vis, 1.0 - alpha, 0, vis)
 
+    # Render dense internal geometric wireframe segmentation mesh clipped to each mask silhouette!
+    mesh_layer = np.zeros_like(vis)
+    mesh_mask = np.zeros((h, w), dtype=np.uint8)
+    step = max(12, int(round(min(h, w) / 36.0)))
+    for det in ordered:
+        poly = det.get("polygon")
+        if not poly or len(poly) < 3:
+            x1, y1, x2, y2 = det["bbox"]
+            poly = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+        pts = np.array(poly, dtype=np.int32).reshape((-1, 1, 2))
+        color, _ = palette.get(det["class_id"], ((200, 200, 200), (70, 70, 70)))
+        if det["class_id"] == 0 and det.get("plate_status") in ("no_plate", "show_plate"):
+            color = (40, 55, 245) if det.get("plate_status") == "no_plate" else (25, 145, 255)
+        bx1, by1 = max(0, int(pts[:, 0, 0].min())), max(0, int(pts[:, 0, 1].min()))
+        bx2, by2 = min(w, int(pts[:, 0, 0].max())), min(h, int(pts[:, 0, 1].max()))
+        mesh_mask[by1:by2, bx1:bx2] = 0
+        mesh_layer[by1:by2, bx1:bx2] = 0
+        cv2.fillPoly(mesh_mask, [pts], 255)
+        for gx in range((bx1 // step) * step, bx2 + step, step):
+            cv2.line(mesh_layer, (gx, by1), (gx, by2), color, 1, cv2.LINE_AA)
+        for gy in range((by1 // step) * step, by2 + step, step):
+            cv2.line(mesh_layer, (bx1, gy), (bx2, gy), color, 1, cv2.LINE_AA)
+        # Diagonal triangulation ribs for true geodesic polygon mesh look
+        span = by2 - by1
+        for gx in range((bx1 // step) * step - span, bx2 + span, step * 2):
+            cv2.line(mesh_layer, (gx, by1), (gx + span, by2), color, 1, cv2.LINE_AA)
+            cv2.line(mesh_layer, (gx + span, by1), (gx, by2), color, 1, cv2.LINE_AA)
+        m_idx = mesh_mask[by1:by2, bx1:bx2] > 0
+        if np.any(m_idx):
+            ml_sub = mesh_layer[by1:by2, bx1:bx2]
+            v_sub = vis[by1:by2, bx1:bx2]
+            has_l = m_idx & (ml_sub.max(axis=2) > 0)
+            v_sub[has_l] = np.clip(0.55 * v_sub[has_l] + 0.45 * ml_sub[has_l], 0, 255).astype(np.uint8)
+
     for det in ordered:
         poly = det.get("polygon")
         if not poly or len(poly) < 3:
@@ -1722,8 +1802,8 @@ def render_segmentation_overlay(frame_bgr, detections, alpha=0.34):
             color, bg = ((25, 145, 255), (12, 85, 175))
 
         cv2.polylines(vis, [pts], isClosed=True, color=color, thickness=thick, lineType=cv2.LINE_AA)
-        for vx, vy in poly[::max(1, len(poly) // 8)]:
-            cv2.circle(vis, (int(vx), int(vy)), max(2, thick), (255, 255, 255), -1, cv2.LINE_AA)
+        for vx, vy in poly[::max(1, len(poly) // 16)]:
+            cv2.circle(vis, (int(vx), int(vy)), max(2, thick // 2 + 1), (255, 255, 255), -1, cv2.LINE_AA)
 
         cx, cy = det.get("centroid", [int(0.5 * (det["bbox"][0] + det["bbox"][2])), int(0.5 * (det["bbox"][1] + det["bbox"][3]))])
         top_pt = min(poly, key=lambda p: p[1])
@@ -2233,13 +2313,13 @@ def detect_objects_in_image(
         else []
     )
 
-    # Run fast 14x14 (196-cell, ~16ms) pixel_seg_model in Stage 2 AND 18x18 (324-cell) in Stage 3 / full-scene mode!
+    # Run fast 16x16 (256-cell) pixel_seg_model in Stage 2 AND dense 24x24 (576-cell) mesh in Stage 3 / full-scene mode!
     if active_stage in (1, 4):
         sem_grid = None
     elif active_stage == 2:
-        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=14)
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=16)
     else:
-        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=18)
+        sem_grid = predict_semantic_grid(img_bgr, model_bundle, grid_n=24)
     proposals = propose_regions(img_bgr, include_grid=False, max_scan_dim=max_scan_dim, active_stage=active_stage, sem_grid=sem_grid)
     if la_preds:
         for lp in la_preds:
@@ -2347,13 +2427,20 @@ def detect_objects_in_image(
             packed_red_frac = float(
                 (compute_industrial_red_mask(roi_48, hsv=hsv_48, lab=lab_48, mode="packed_shadow") > 0).mean()
             )
+            bot_pack_red = float(
+                (compute_industrial_red_mask(roi_48[24:, :], hsv=hsv_48[24:, :], lab=lab_48[24:, :], mode="packed_shadow") > 0).mean()
+            )
+            packed_strong = (packed_red_frac >= 0.16 and hazy_red_frac >= 0.145 and red_total >= 0.085 and conf >= max(conf_thresh_fd, 0.82))
+            side_tilt_strong = (bot_pack_red >= 0.14 and conf >= 0.95 and (skin_total <= 0.24 or red_total >= 0.085))
             has_valid_red = (
                 ((red_total >= 0.12 or red_strict_total >= 0.04) and (red_strict_total >= 0.035 or packed_red_frac >= 0.16))
                 or (hazy_red_frac >= 0.14 and conf >= max(conf_thresh_fd, 0.84) and skin_total <= 0.10)
+                or packed_strong
+                or side_tilt_strong
             )
             if (
                 has_valid_red
-                and (skin_total <= 0.16 or red_strict_total >= 0.085)
+                and (skin_total <= 0.16 or red_strict_total >= 0.085 or packed_strong or side_tilt_strong)
                 and purple_frac <= 0.18
                 and (0.32 <= aspect <= 2.5)
             ):
@@ -2375,7 +2462,7 @@ def detect_objects_in_image(
                 or (
                     active_stage == 2
                     and sem_grid is not None
-                    and float(p[1]) >= 0.22
+                    and float(p[1]) >= 0.25
                     and float(p[1]) > float(p[3]) * 1.5
                     and ((pouch_yellow >= 0.055) or (pouch_sticker >= 0.072))
                     and red_total <= 0.25
@@ -2402,11 +2489,11 @@ def detect_objects_in_image(
                     sem_emp_sup = float(np.percentile(sem_grid[gy1_p:gy2_p, gx1_p:gx2_p, 3], 80))
 
                 is_sem_rescue = not (cid in (1, 3) and (float(p[1]) + float(p[3])) >= min(conf_thresh_ak, conf_thresh_cover))
-                if is_sem_rescue and not (sem_ak_sup >= 0.74 and sem_ak_sup > sem_emp_sup + 0.16):
+                if is_sem_rescue and not (sem_ak_sup >= 0.76 and sem_ak_sup > sem_emp_sup + 0.18 and float(p[1]) >= 0.25):
                     continue
 
                 has_allen_bar = (
-                    has_bar_360
+                    (has_bar_360 and float(p[1]) >= 0.24)
                     or (bot_rh_excess >= 0.10 and max_w_bar >= 0.12)
                     or (bot_bh_excess >= 0.16 and (max_w_bar >= 0.07 or max_h_arm >= 0.12 or bot_rh_excess >= 0.08))
                     or (max_w_bar >= 0.22)
@@ -2415,7 +2502,7 @@ def detect_objects_in_image(
                     or (is_edge_clipped and bot_bh_excess >= 0.12 and allen_pouch_score >= 0.24)
                     or (sem_ak_sup >= 0.70 and sem_ak_sup > sem_emp_sup + 0.22 and float(p[1]) >= 0.30 and float(p[1]) > float(p[3]) * 3.0)
                 )
-                # Empty Pouch Physical Guard: only force Only Cover when BOTH bottom-zone AND 360-deg bar scan see zero metal!
+                # Empty Pouch Physical Guard: never flip a strong Only-Cover classification (p[3] >= 0.54 & p[1] < 0.26) into Allen Key!
                 clearly_empty_interior = (
                     (not has_allen_bar)
                     and (not has_bar_360)
@@ -2426,14 +2513,14 @@ def detect_objects_in_image(
                     and (card_contrast < 0.44)
                     and (skin_total >= 0.06 or float(p[3]) >= 0.20)
                 )
-                if clearly_empty_interior or (float(p[3]) >= 0.58 and float(p[3]) > float(p[1]) * 1.35 and not (has_bar_360 and sem_ak_sup >= 0.75)):
+                if clearly_empty_interior or (float(p[3]) >= 0.54 and float(p[3]) > float(p[1]) * 1.4 and not (float(p[1]) >= 0.26 and has_bar_360 and sem_ak_sup >= 0.78)):
                     win_cid = 3
-                    win_conf = max(0.82, float(p[3]) + 0.75 * float(p[1])) if clearly_empty_interior else float(p[3])
-                elif has_allen_bar and (float(p[1]) >= 0.20 or sem_ak_sup >= 0.74):
+                    win_conf = max(0.84, float(p[3]) + 0.75 * float(p[1])) if clearly_empty_interior else float(p[3])
+                elif has_allen_bar and float(p[1]) >= 0.24 and float(p[1]) >= float(p[3]):
                     win_cid, win_conf = 1, max(0.78, float(p[1]) + 0.5 * float(p[3]), 0.88 * sem_ak_sup)
                 elif float(p[1]) >= 0.84 and float(p[1]) > float(p[3]) * 3.5 and (bot_bh_excess >= 0.085 or allen_pouch_score >= 0.18):
                     win_cid, win_conf = 1, float(p[1])
-                elif not has_allen_bar and (float(p[3]) + float(p[1])) >= 0.72:
+                elif float(p[3]) >= 0.60 or (not has_allen_bar and (float(p[3]) + float(p[1])) >= 0.72):
                     win_cid, win_conf = 3, max(0.76, float(p[3]) + 0.6 * float(p[1]))
                 else:
                     continue
@@ -2474,12 +2561,21 @@ def detect_objects_in_image(
         # Class 4: WIKA Manual Booklet (supports loose, diagonal, paddle-tucked & U-bolt-pouch-tucked manuals while strictly rejecting bare pipe saddles!)
         elif (cid == 4 and conf >= (conf_thresh_man * 0.90 if paper_total >= 0.45 and ink_inner >= 0.055 else conf_thresh_man)) or (
             float(p[4]) >= max(0.56, conf_thresh_man * 0.80) and yellow_total >= 0.06 and yellow_total <= 0.38 and paper_total >= 0.36 and ink_inner >= 0.12
+        ) or (
+            sem_grid is not None
+            and box[1] > max(12, int(0.08 * h_img))
+            and (w_box * h_box) >= 0.032 * w_img * h_img
+            and paper_inner >= 0.72
+            and ink_inner >= 0.22
+            and red_total <= 0.12
+            and yellow_total <= 0.065
+            and float(p[4]) >= 0.095
         ):
             m_conf = max(conf if cid == 4 else 0.0, float(p[4]))
             # Tucked manuals behind the yellow CAUTION pouch naturally enclose 6%-36% yellow card + red zipper in their lower-left corner!
             is_tucked_behind_pouch = (yellow_total > 0.055) or (zip_span > 0.65)
-            y_lim = 0.38 if (paper_total >= 0.34 and ink_inner >= 0.10) else 0.055
-            z_lim = 0.98 if (paper_total >= 0.38 and ink_inner >= 0.10) else (0.65 if m_conf >= 0.86 else 0.30)
+            y_lim = 0.38 if ((paper_total >= 0.30 or paper_inner >= 0.34) and ink_inner >= 0.10) else 0.055
+            z_lim = 0.98 if ((paper_total >= 0.34 or paper_inner >= 0.38) and ink_inner >= 0.10) else (0.65 if m_conf >= 0.86 else 0.30)
             has_print_texture = (ink_inner >= 0.013) or (m_conf >= 0.88 and float(fv[343]) >= 0.055)
             touches_corner = (box[0] <= 4 or box[2] >= w_img - 4) and (box[1] <= 4 or box[3] >= h_img - 4)
             is_tiny_cuff = touches_corner and ((w_box * h_box) < 0.036 * w_img * h_img)
@@ -2566,15 +2662,41 @@ def detect_objects_in_image(
                     gx2_m = max(gx1_m + 1, min(gw_m, int(math.ceil(box[2] / float(w_img) * gw_m))))
                     sem_p4_support = float(np.percentile(sem_grid[gy1_m:gy2_m, gx1_m:gx2_m, 4], 80))
 
+                # Reject tiny 'TESTED' conduit QC stamps (green TESTED box / crimson housing border / <5.5% area) AND top-left office wall charts!
+                tested_green_128 = float(((hsv_m128[:, :, 0] >= 38) & (hsv_m128[:, :, 0] <= 98) & (hsv_m128[:, :, 1] >= 36) & (hsv_m128[:, :, 2] >= 30) & non_pouch_128).mean())
+                ring_pad = max(12, int(0.32 * max(w_box, h_box)))
+                ox_m1, oy_m1 = max(0, box[0] - ring_pad), max(0, box[1] - ring_pad)
+                ox_m2, oy_m2 = min(w_img, box[2] + ring_pad), min(h_img, box[3] + ring_pad)
+                ring_red_m = float((compute_industrial_red_mask(img_bgr[oy_m1:oy_m2, ox_m1:ox_m2], mode="standard") > 0).mean())
+                is_tested_qc_stamp = (box_area_frac <= 0.058) and (
+                    (tested_green_128 >= 0.006 and ring_red_m >= 0.012)
+                    or (ring_red_m >= 0.040)
+                    or (tested_green_128 >= 0.012 and sem_p4_support < 0.75)
+                )
+                is_top_wall_chart = (box[0] <= 8 and box[1] <= 8 and box[3] < int(0.72 * h_img) and (m_conf < 0.985 or sem_p4_support < 0.65))
+
                 is_blank_bag_or_paddle = (
                     (box_area_frac < 0.048 and strong_rel_ink < 32)
+                    or (box_area_frac < 0.022 and m_conf < 0.74)
+                    or (box_area_frac < 0.045 and sem_p4_support < 0.34)
+                    or (m_conf < 0.675 and (sem_p4_support < (0.34 if m_conf >= 0.48 else 0.44) or char_blobs_m < 18 or strong_rel_ink < 140))
                     or (sem_p4_support < 0.16 and not (strong_rel_ink >= 140 and char_blobs_m >= 16 and cool_sheet_frac >= 0.42))
+                )
+                high_conf_crisp_ink = (
+                    m_conf >= 0.94
+                    and sem_p4_support >= 0.50
+                    and fine_pct_m >= 0.050
+                    and char_blobs_m >= 15
+                    and thick_pct_m <= 0.006
+                    and strong_rel_ink >= 220
                 )
                 is_saddle_or_wire = (
                     (not tucked_pouch_verified)
+                    or is_tested_qc_stamp
+                    or is_top_wall_chart
                     or is_blank_bag_or_paddle
-                    or (cool_sheet_frac < 0.24)
-                    or (neutral_white_frac < 0.085)
+                    or (cool_sheet_frac < (0.18 if high_conf_crisp_ink else 0.24))
+                    or (neutral_white_frac < (0.030 if high_conf_crisp_ink else 0.085))
                     or (p90_v_m < 164.0)
                     or (thick_pct_m > 0.043 and not has_strong_paper_typography)
                     or (thick_pct_m > max(0.024, fine_pct_m * 2.15) and fine_pct_m < 0.032)
