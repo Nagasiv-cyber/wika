@@ -1995,12 +1995,12 @@ async function toggleWebcam() {
     const detectLoop = async () => {
       if (!camActive) return;
       if (video.videoWidth > 0) {
-        const scale = Math.min(1.0, 608.0 / video.videoWidth);
+        const scale = Math.min(1.0, 480.0 / video.videoWidth);
         const sw = Math.round(video.videoWidth * scale);
         const sh = Math.round(video.videoHeight * scale);
         sendCanvas.width = sw; sendCanvas.height = sh;
         sendCanvas.getContext('2d').drawImage(video, 0, 0, sw, sh);
-        const b64 = sendCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
+        const b64 = sendCanvas.toDataURL('image/jpeg', 0.68).split(',')[1];
 
         try {
           const fdThr = document.getElementById('fdConf').value / 100.0;
@@ -2143,8 +2143,8 @@ def run_webcam_boxes_only(img_bgr, orig_w, orig_h, conf_fd, conf_plate, conf_ak,
     active_stg = get_active_webcam_stage()
     la_eng = MODEL_BUNDLE.get("locateanything_engine")
     is_cuda_la = bool(la_eng and str(la_eng.get("device", "")).startswith("cuda"))
-    # Run LocateAnything on every frame on CUDA (<40ms); on CPU keep Stage 2 blazing fast (<80ms) and trigger v4 miss-rescue quickly after 3 misses!
-    use_la_now = is_cuda_la or (la_eng is not None and active_stg in (2, 3, 4) and WEBCAM_MISS_STREAK >= 3 and (WEBCAM_MISS_STREAK % 5 == 3))
+    # Run LocateAnything on every frame on CUDA (<40ms); on CPU keep live stream fast and trigger v4 rescue only after sustained misses!
+    use_la_now = is_cuda_la or (la_eng is not None and active_stg in (2, 3, 4) and WEBCAM_MISS_STREAK >= 10 and (WEBCAM_MISS_STREAK % 12 == 10))
     scan_dim_live = 416 if active_stg == 2 else 512
     raw_dets, n_props = detect_objects_in_image(
         img_bgr,

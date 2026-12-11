@@ -1245,7 +1245,6 @@ def propose_regions(img_bgr, include_grid=False, max_scan_dim=544, active_stage=
     if active_stage == 1:
         red_props = _propose_red_housings(scan_img, hsv, lab)
         props.extend(red_props)
-        props.extend(_propose_cover_pouches(scan_img, gray, hsv))
         target_sem_cids = [0]
     elif active_stage == 2:
         # Put high-precision learned sem_grid contours + pouch proposals FIRST (up to 7), then reserve 4 slots for bare Allen keys!
@@ -1912,8 +1911,12 @@ def compute_contour_topology_features(mask_64, v_channel_64):
     fg_mask_single = np.zeros_like(mask_64)
     cv2.drawContours(fg_mask_single, [cnt], -1, 255, -1)
     fg_v = v_channel_64[fg_mask_single > 0]
-    glint_p90 = float(np.percentile(fg_v, 90)) / 255.0 if len(fg_v) > 0 else 0.0
-    glint_contrast = float(np.percentile(fg_v, 95) - np.percentile(fg_v, 20)) / 255.0 if len(fg_v) > 0 else 0.0
+    if len(fg_v) > 0:
+        q20, q90, q95 = np.percentile(fg_v, [20, 90, 95])
+        glint_p90 = float(q90) / 255.0
+        glint_contrast = float(q95 - q20) / 255.0
+    else:
+        glint_p90, glint_contrast = 0.0, 0.0
 
     hu = cv2.HuMoments(cv2.moments(cnt)).flatten()
     log_hu = [float(np.clip(-np.sign(val) * np.log10(abs(val) + 1e-12) / 12.0, -1.0, 1.0)) for val in hu[:6]]
@@ -2012,9 +2015,9 @@ def compute_pouch_and_plate_features(roi_bgr, gray_64, hsv_64):
     card_dark_bar = 0.0
     if np.count_nonzero(w_inner) > 180 and yellow_frac < 0.05:
         vals = g[w_inner > 0]
-        p90, p75, p05 = float(np.percentile(vals, 90)), float(np.percentile(vals, 75)), float(np.percentile(vals, 5))
-        card_contrast = min(1.5, (p90 - p05) / 100.0)
-        card_dark_bar = float((vals < (p75 - 24.0)).mean())
+        p05, p75, p90 = np.percentile(vals, [5, 75, 90])
+        card_contrast = min(1.5, float(p90 - p05) / 100.0)
+        card_dark_bar = float((vals < (float(p75) - 24.0)).mean())
 
     sticker_dil = cv2.dilate(np.maximum(ymask, w_closed), np.ones((7, 7), np.uint8))
     skin_p96 = cv2.dilate((compute_skin_mask(p).astype(np.uint8)) * 255, np.ones((9, 9), np.uint8)) > 0
@@ -2339,9 +2342,33 @@ def detect_objects_in_image(
 
     for box in proposals:
         x1, y1, x2, y2 = box
-        roi = img_bgr[y1:y2, x1:x2]
-        if roi.shape[0] < 12 or roi.shape[1] < 12:
+        wb, hb = x2 - x1, y2 - y1
+        if wb < 12 or hb < 12:
             continue
+        asp_p = wb / float(hb)
+        if active_stage == 1:
+            if (wb < 0.11 * w_img and hb < 0.11 * h_img) or not (0.31 <= asp_p <= 2.55):
+                continue
+        elif active_stage == 3:
+            if not (0.27 <= asp_p <= 4.15):
+                continue
+            if (hb > 0.58 * h_img and asp_p < 0.30) or ((x1 <= int(0.03 * w_img) or x2 >= int(0.95 * w_img)) and asp_p < 0.32 and hb > 0.30 * h_img):
+                continue
+            if (x1 <= 4 or x2 >= w_img - 4) and (y1 <= 4 or y2 >= h_img - 4) and (wb * hb) < 0.036 * w_img * h_img:
+                continue
+        elif active_stage == 2:
+            if (hb > 0.58 * h_img and asp_p < 0.30) or ((x1 <= int(0.03 * w_img) or x2 >= int(0.95 * w_img)) and asp_p < 0.32 and hb > 0.30 * h_img):
+                continue
+        roi = img_bgr[y1:y2, x1:x2]
+        if active_stage == 1:
+            r24 = cv2.resize(roi, (24, 24), interpolation=cv2.INTER_NEAREST)
+            if float((compute_industrial_red_mask(r24, mode="packed_shadow") > 0).mean()) < 0.025:
+                continue
+        elif active_stage == 3:
+            r24 = cv2.resize(roi, (24, 24), interpolation=cv2.INTER_NEAREST)
+            h24 = cv2.cvtColor(r24, cv2.COLOR_BGR2HSV)
+            if float(((h24[:, :, 1] < 85) & (h24[:, :, 2] > 120)).mean()) < 0.12:
+                continue
         feats.append(extract_roi_features(roi))
         valid_boxes.append(box)
 
