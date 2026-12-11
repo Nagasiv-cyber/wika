@@ -1061,10 +1061,10 @@ def _propose_tucked_manuals(img_bgr, gray, hsv):
             proposals.append(clip_box([x + int(0.58 * bw), y, x + bw, y + bh_c], w, h))
             proposals.append(clip_box([x + int(0.46 * bw), y, x + bw, y + bh_c], w, h))
 
-    # 4. Crisp 'Contents' / 'Operating instructions' Booklet Header Strips peeking above white paddle (y in [18%..62%], isolating from top wall charts):
-    y_band_top = int(0.18 * h)
-    y_band_bot = int(0.62 * h)
-    if y_band_bot > y_band_top + 24:
+    # 4. Crisp 'Contents' / 'Operating instructions' Booklet Header & Tilted In-Bag Manual Strips (two bands: 18%..62% above U-bolt + 45%..95% lower-bag tilted):
+    for y_band_top, y_band_bot in ((int(0.18 * h), int(0.62 * h)), (int(0.45 * h), int(0.95 * h))):
+        if y_band_bot <= y_band_top + 24:
+            continue
         mid_ink = np.zeros_like(ink)
         mid_ink[y_band_top:y_band_bot, :] = ink[y_band_top:y_band_bot, :]
         ink_band = cv2.morphologyEx(mid_ink, cv2.MORPH_CLOSE, np.ones((max(9, int(13 * sf)), max(23, int(35 * sf))), np.uint8))
@@ -1073,7 +1073,7 @@ def _propose_tucked_manuals(img_bgr, gray, hsv):
         cool_mask = (S < 56) & (V > 122) & ((b_ch - r_ch) >= -8) & (~skin_dil) & (~is_beige_wood) & (ymask_dil == 0)
         for i in range(1, nl_ib):
             tx, ty, tbw, tbh, tarea = st_ib[i]
-            if tbw < int(42 * sf) or tbh < int(14 * sf) or tbw > int(0.84 * w) or tbh > int(0.38 * h):
+            if tbw < int(42 * sf) or tbh < int(14 * sf) or tbw > int(0.84 * w) or tbh > int(0.56 * h):
                 continue
             if float(cool_mask[ty:ty + tbh, tx:tx + tbw].mean()) >= 0.36:
                 proposals.append(clip_box([tx - 10, ty - 8, tx + tbw + 10, ty + tbh + 8], w, h))
@@ -2457,8 +2457,8 @@ def detect_objects_in_image(
             bot_pack_red = float(
                 (compute_industrial_red_mask(roi_48[24:, :], hsv=hsv_48[24:, :], lab=lab_48[24:, :], mode="packed_shadow") > 0).mean()
             )
-            packed_strong = (packed_red_frac >= 0.16 and hazy_red_frac >= 0.145 and red_total >= 0.085 and conf >= max(conf_thresh_fd, 0.82))
-            side_tilt_strong = (bot_pack_red >= 0.14 and conf >= 0.95 and (skin_total <= 0.24 or red_total >= 0.085))
+            packed_strong = (packed_red_frac >= 0.16 and hazy_red_frac >= 0.145 and red_total >= 0.085 and conf >= conf_thresh_fd)
+            side_tilt_strong = (bot_pack_red >= 0.14 and conf >= 0.80 and (skin_total <= 0.24 or red_total >= 0.085))
             has_valid_red = (
                 ((red_total >= 0.12 or red_strict_total >= 0.04) and (red_strict_total >= 0.035 or packed_red_frac >= 0.16))
                 or (hazy_red_frac >= 0.14 and conf >= max(conf_thresh_fd, 0.84) and skin_total <= 0.10)
@@ -2591,11 +2591,12 @@ def detect_objects_in_image(
         ) or (
             sem_grid is not None
             and box[1] > max(12, int(0.08 * h_img))
-            and (w_box * h_box) >= 0.032 * w_img * h_img
-            and paper_inner >= 0.72
-            and ink_inner >= 0.22
+            and (
+                ((w_box * h_box) >= 0.032 * w_img * h_img and ((paper_inner >= 0.72 and ink_inner >= 0.19) or (cid == 4 and float(p[4]) >= 0.50 and paper_inner >= 0.48 and ink_inner >= 0.22)))
+                or (cid == 4 and float(p[4]) >= 0.50 and (w_box * h_box) >= 0.0085 * w_img * h_img and paper_inner >= 0.72 and ink_inner >= 0.19)
+            )
             and red_total <= 0.12
-            and yellow_total <= 0.065
+            and yellow_total <= 0.12
             and float(p[4]) >= 0.095
         ):
             m_conf = max(conf if cid == 4 else 0.0, float(p[4]))
@@ -2704,13 +2705,17 @@ def detect_objects_in_image(
 
                 is_blank_bag_or_paddle = (
                     (box_area_frac < 0.048 and strong_rel_ink < 32)
-                    or (box_area_frac < 0.022 and m_conf < 0.74)
+                    or (box_area_frac < 0.022 and m_conf < 0.70 and sem_p4_support < 0.50)
                     or (box_area_frac < 0.045 and sem_p4_support < 0.34)
-                    or (m_conf < 0.675 and (sem_p4_support < (0.34 if m_conf >= 0.48 else 0.44) or char_blobs_m < 18 or strong_rel_ink < 140))
+                    or (m_conf < 0.675 and (
+                        sem_p4_support < (0.18 if (box_area_frac >= 0.20 and char_blobs_m >= 45) else (0.34 if m_conf >= 0.48 else 0.44))
+                        or char_blobs_m < 18
+                        or strong_rel_ink < (60 if (sem_p4_support >= 0.45 and char_blobs_m >= 35) else 140)
+                    ))
                     or (sem_p4_support < 0.16 and not (strong_rel_ink >= 140 and char_blobs_m >= 16 and cool_sheet_frac >= 0.42))
                 )
                 high_conf_crisp_ink = (
-                    m_conf >= 0.94
+                    m_conf >= 0.86
                     and sem_p4_support >= 0.50
                     and fine_pct_m >= 0.050
                     and char_blobs_m >= 15
